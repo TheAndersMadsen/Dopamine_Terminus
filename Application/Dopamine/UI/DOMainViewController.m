@@ -13,6 +13,7 @@
 #import "DOActionMenuButton.h"
 #import "DOUpdateViewController.h"
 #import "DOLogCrashViewController.h"
+#import "DOTerminusKRWViewController.h"
 #import <pthread.h>
 #import <sys/sysctl.h>
 #import <libjailbreak/libjailbreak.h>
@@ -32,49 +33,6 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self setupStack];
-    [self setupCornerCredits];
-}
-
-- (void)setupCornerCredits
-{
-    UIButton *btn1 = [UIButton buttonWithType:UIButtonTypeSystem];
-    [btn1 setTitle:@"Ninh Dz" forState:UIControlStateNormal];
-    btn1.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-    [btn1 setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.65] forState:UIControlStateNormal];
-    btn1.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
-    [btn1 addTarget:self action:@selector(openNinhDzLink) forControlEvents:UIControlEventTouchUpInside];
-
-    UIButton *btn2 = [UIButton buttonWithType:UIButtonTypeSystem];
-    [btn2 setTitle:@"Phong Gay" forState:UIControlStateNormal];
-    btn2.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-    [btn2 setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.65] forState:UIControlStateNormal];
-    btn2.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
-    [btn2 addTarget:self action:@selector(openPhongGayLink) forControlEvents:UIControlEventTouchUpInside];
-
-    UIStackView *cornerStack = [[UIStackView alloc] initWithArrangedSubviews:@[btn1, btn2]];
-    cornerStack.translatesAutoresizingMaskIntoConstraints = NO;
-    cornerStack.axis = UILayoutConstraintAxisVertical;
-    cornerStack.alignment = UIStackViewAlignmentTrailing;
-    cornerStack.spacing = 1;
-    [self.view addSubview:cornerStack];
-
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [cornerStack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-        [cornerStack.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
-    ]];
-}
-
-- (void)openNinhDzLink
-{
-    NSURL *url = [NSURL URLWithString:@"https://github.com/HHNiOS"];
-    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-}
-
-- (void)openPhongGayLink
-{
-    NSURL *url = [NSURL URLWithString:@"https://github.com/dunkeyyfong"];
-    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
 }
 
 -(void)setupStack
@@ -130,7 +88,13 @@
     ]];
     
     //Action Menu
-    DOActionMenuView *actionView = [[DOActionMenuView alloc] initWithActions:@[
+    NSMutableArray<UIAction *> *menuActions = [NSMutableArray array];
+    if ([[DOEnvironmentManager sharedManager] canRunTerminusKRW]) {
+        [menuActions addObject:[UIAction actionWithTitle:@"Terminus KRW Lab" image:[UIImage systemImageNamed:@"cpu" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"terminus-krw" handler:^(__kindof UIAction * _Nonnull action) {
+            [self.navigationController pushViewController:[[DOTerminusKRWViewController alloc] init] animated:YES];
+        }]];
+    }
+    [menuActions addObjectsFromArray:@[
         [UIAction actionWithTitle:DOLocalizedString(@"Menu_Settings_Title") image:[UIImage systemImageNamed:@"gearshape" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"settings" handler:^(__kindof UIAction * _Nonnull action) {
             [self.navigationController pushViewController:[[DOSettingsController alloc] init] animated:YES];
         }],
@@ -147,7 +111,8 @@
         [UIAction actionWithTitle:DOLocalizedString(@"Menu_Credits_Title") image:[UIImage systemImageNamed:@"info.circle" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"credits" handler:^(__kindof UIAction * _Nonnull action) {
             [self.navigationController pushViewController:[[DOCreditsViewController alloc] init] animated:YES];
         }]
-    ] delegate:self];
+    ]];
+    DOActionMenuView *actionView = [[DOActionMenuView alloc] initWithActions:menuActions delegate:self];
     
     [stackView addArrangedSubview: actionView];
 
@@ -167,16 +132,24 @@
     //Jailbreak Button
     BOOL isJailbroken = [[DOEnvironmentManager sharedManager] isJailbroken] || [[DOEnvironmentManager sharedManager] isJailbrokenWithOtherJailbreak];
     BOOL isSupported = [[DOEnvironmentManager sharedManager] isSupported];
+    BOOL canTerminusKRW = !isSupported && [[DOEnvironmentManager sharedManager] canRunTerminusKRW];
 
     NSString *jailbreakButtonTitle = [self jailbreakButtonTitle];
         
     UIImage *jailbreakButtonImage;
     if (isSupported)
         jailbreakButtonImage = [UIImage systemImageNamed:@"lock.open" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
+    else if (canTerminusKRW)
+        jailbreakButtonImage = [UIImage systemImageNamed:@"cpu" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
     else
         jailbreakButtonImage = [UIImage systemImageNamed:@"lock.slash" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
     
     self.jailbreakBtn = [[DOJailbreakButton alloc] initWithAction: [UIAction actionWithTitle:jailbreakButtonTitle image:jailbreakButtonImage identifier:@"jailbreak" handler:^(__kindof UIAction * _Nonnull action) {
+        if (![[DOEnvironmentManager sharedManager] isSupported] && [[DOEnvironmentManager sharedManager] canRunTerminusKRW]) {
+            [self.navigationController pushViewController:[[DOTerminusKRWViewController alloc] init] animated:YES];
+            return;
+        }
+
         [actionView hide];
         [self.jailbreakBtn expandButton: self.jailbreakButtonConstraints];
 
@@ -189,7 +162,7 @@
         [self startJailbreak];
         
     }]];
-    self.jailbreakBtn.enabled = !isJailbroken && isSupported;
+    self.jailbreakBtn.enabled = !isJailbroken && (isSupported || canTerminusKRW);
 
     [self.view addSubview:self.jailbreakBtn];
 
@@ -224,7 +197,7 @@
 
     NSString *jailbreakButtonTitle = DOLocalizedString(@"Button_Jailbreak_Title");
     if (!isSupported)
-        jailbreakButtonTitle = DOLocalizedString(@"Unsupported");
+        jailbreakButtonTitle = [[DOEnvironmentManager sharedManager] canRunTerminusKRW] ? @"Terminus KRW" : DOLocalizedString(@"Unsupported");
     else if (isJailbroken)
         jailbreakButtonTitle = DOLocalizedString(@"Status_Title_Jailbroken");
     else if (removeJailbreakEnabled)

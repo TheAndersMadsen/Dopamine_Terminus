@@ -1,64 +1,58 @@
-# Dopamine + Terminus
+# Dopamine + Terminus — iPhone Duo Edition
 
 > **⚠️ Experimental Research Build — Not for Daily Use**
 >
-> This repository is an experimental integration combining [`opa334/Dopamine`](https://github.com/opa334/Dopamine) with [`Revealer-team/Terminus`](https://github.com/Revealer-team/Terminus) for security research and testing on **iOS 27.0 – 27.2.1 (A12 / A13)**.
-> It is **not** a finished or officially supported release. End users are strongly advised to wait for an official release from **opa334** and the **Dopamine team**.
+> Built on [`HHNiOS/Dopamine_Terminus`](https://github.com/HHNiOS/Dopamine_Terminus) (based on [`opa334/Dopamine`](https://github.com/opa334/Dopamine) `3.x`) and pinned to the latest [`Revealer-team/Terminus`](https://github.com/Revealer-team/Terminus) `main` (`ab98ffe002422df52f26d3480f6e839ac982f51f` — *Resolve RemoteCall layouts dynamically*).
+>
+> **Not an official Dopamine release.** For a full rootless jailbreak, always prefer official releases from opa334 and the Dopamine team.
 
 ---
 
-## Overview
+## What This Fork Fixes vs. `HHNiOS/Dopamine_Terminus`
 
-This fork integrates the **Terminus** Apple Neural Engine (ANE) kernel read/write (`krw`) exploit into Dopamine's modular exploit framework alongside the **momentarius** A12/A13 PPL bypass:
-
-| Layer | Component | Target Range | Role |
-|---|---|---|---|
-| **Kernel Exploit** | `Terminus` (`sources/krw` + `kaslr`) | iOS 27.0 – 27.2.1 | Kernel R/W (`kreadbuf` / `kwritebuf`) & dynamic KASLR slide recovery |
-| **PPL Bypass** | `momentarius` | A12 / A13 (extended to 27.2.1) | Page Protection Layer bypass (`pplwrite`) |
-| **Jailbreak Platform** | `Dopamine` (`BaseBin`, `ElleKit`, Procursus) | Rootless (`/var/jb`) | `libjailbreak`, `jailbreakd`, `launchdhook`, TrustCache, package management |
-
----
-
-## Repository Changes
-
-- **`Application/Dopamine/Exploits/terminus/`**
-  - `Info.plist`: Registers `terminus` as a `Kernel` exploit (`27.0` – `27.2.1`, priority `1000`).
-  - `terminus.h` / `terminus.m`: Wrapper implementing `exploit_init` / `exploit_deinit`, bridging `krw_init`, `krw_deinit`, `krw_kreadbuf`, `krw_kwritebuf`, and `krw_info().kernelSlide` to Dopamine's `gPrimitives` and `gSystemInfo`.
-  - Bundled `krw/`, `kaslr/`, `third_party/libgrabkernel2`, `third_party/partial`, and all 12 ANE `.hwx` templates (also staged under `Application/Dopamine/Resources/`).
-- **`Application/Dopamine/Exploits/momentarius/Info.plist`**
-  - Extended `DPSupportedRanges -> End` from `26.0.1` to `27.2.1` for testing alongside `terminus` on A12/A13 devices.
-- **`Application/Dopamine.xcodeproj/project.pbxproj`**
-  - Added and embedded `terminus.framework` (`-lcompression`, `-lz`).
-- **`.github/workflows/main.yml` & `.sh` scripts**
-  - Restored executable permissions (`100755`) on shell scripts (`download_bootstraps.sh`, etc.).
+1. **Clean, valid `project.pbxproj`** — `HHNiOS`'s root commit spliced duplicate `PBX*` sections into `project.pbxproj` (254 duplicate object UUIDs, shared build phases between `momentarius` and `terminus`, and `terminus` folder-synchronization pointing into `momentarius`). This build starts from clean upstream `opa334/Dopamine@85bbf53` and adds `terminus` with **explicit, disjoint build phases and file lists** — no headermap collisions, no folder-sync cross-contamination.
+2. **Terminus `.hwx` templates actually bundled** — all 12 ANE HWX templates (`ab98ffe0`) are copied into both `terminus.framework/` and `Dopamine.app/` (main-bundle fallback lookup in `krw.m`).
+3. **Builds on modern Xcode (27)** — `terminus.framework` disables header maps (`USE_HEADERMAP = NO`, fixing `libgrabkernel2`'s `#include "utils.h"` colliding with other exploits' `utils.h`), disables explicit module precompilation races (`CLANG_ENABLE_EXPLICIT_MODULES = NO`), and builds universal `arm64` + `arm64e`.
+4. **Latest Terminus source sync** — `krw/`, `kaslr/`, all 12 `.hwx` models, `libgrabkernel2`, and `partial` are byte-identical to `Revealer-team/Terminus@ab98ffe0`.
+5. **iPhone Duo / SPTM-aware UI + Terminus KRW Lab** — on iOS `27.0–27.2.1` devices where Terminus is supported but no PPL/SPTM bypass exists (e.g. **iPhone Duo `iPhone19,4` on A20 Pro**), the main button becomes **“Terminus KRW”** and opens a dedicated **Terminus KRW Lab** screen instead of a dead “Unsupported” button.
+   - Initializes `krw_init` with live stage logging (KASLR + ANE kernel R/W), reports `kernelBase` / `kernelSlide`, and performs a non-destructive kernel read of `MH_MAGIC_64` at the kernel base to prove read access.
+   - **Stop & Restore** calls `krw_deinit()` to restore the socket queue cleanly.
+   - Automatic `krw_deinit()` on leaving the screen, app backgrounding (with background-task assertion), and app termination — mirroring upstream Terminus's panic-avoidance lifecycle.
+   - Removes the “Ninh Dz / Phong Gay” corner link buttons from `HHNiOS`.
+6. **`momentarius` range kept at upstream `26.0.1`** — `momentarius` is A12/A13-only (`CPUFAMILY_ARM_VORTEX_TEMPEST` and `CPUFAMILY_ARM_LIGHTNING_THUNDER` only) and is not validated on iOS 27.x. It is not offered or run on A20 Pro / iPhone Duo.
 
 ---
 
-## Build Requirements
+## iPhone Duo (`iPhone19,4`, A20 Pro) Reality Check
 
-- **macOS**: **macOS Sonoma 14.5+** or **macOS Sequoia 15.x** *(earlier macOS releases such as Big Sur / Monterey / Ventura are not supported)*.
-- **Xcode**: **Xcode 16.0+** (recommended **Xcode 16.2 – 16.4** or `latest-stable`), required by `objectVersion = 70` (`PBXFileSystemSynchronizedRootGroup`) and deployment target `26.1`.
-- **Toolchain**: `Theos`, `Procursus` (`ldid`, `trustcache`, `findutils`, `coreutils`, `sed`), `gmake`, and `libarchive`.
+| Layer | Status on iPhone Duo (iOS 27.0 – 27.2.1) |
+|---|---|
+| **Kernel R/W + KASLR (Terminus ANE)** | ✅ Supported architecture — 42-bit pointer / memory-tag path, profile-free runtime layout derivation from the exact kernelcache (`libgrabkernel2` downloads exact build from Apple via AppleDB on first run). Terminus was hardware-validated on `iPhone19,4` and on A20 Pro (`iPhone 18 Pro`). |
+| **SPTM / PPL bypass** | ❌ None public for A14+ / A20 Pro on iOS 27.x. `momentarius` is **A12/A13-only**. |
+| **Full Dopamine rootless jailbreak (Sileo / bootstrap / `launchdhook`)** | ❌ Cannot complete on A20 Pro without an SPTM bypass. Stock Dopamine `isSupported` disables full jailbreak on SPTM devices without a PPL/SPTM exploit; this build intentionally keeps full-jailbreak unavailable there and routes to the Terminus KRW Lab instead. |
+| **Upstream Terminus apps (`Terminus.ipa`, `Demo.ipa`)** | Available from [`Revealer-team/Terminus` release `main-latest`](https://github.com/Revealer-team/Terminus/releases/tag/main-latest) (built by upstream CI from the same latest `main` commit). `Demo.ipa` includes the SpringBoard RemoteCall / Duo milestone overlay demo. |
 
-### Building via GitHub Actions
+### On-device notes
 
-Trigger the included workflow in **Actions → `Dopamine: build and upload`** (`.github/workflows/main.yml`), which provisions `macos-latest`, Xcode, Procursus, Theos, `trustcache`, bootstraps, and builds via `gmake NIGHTLY=1`.
-
----
-
-## Current Status & Limitations
-
-- `terminus.framework` wires `krw_kreadbuf` / `krw_kwritebuf` directly to `libjailbreak` (`gPrimitives`).
-- Full on-device jailbreak stability on **iOS 27.0 – 27.2.1** still requires verifying and updating `BaseBin` (`libjailbreak` signatures/offsets, `launchdhook`, `systemhook`, `trustcache`, `ElleKit`) as well as `momentarius` `pmap` offsets and GFX firmware signatures for XNU 27.x.
+- **Physical device only**: Terminus exploits the Apple Neural Engine hardware and iOS XNU kernel. It **cannot** work in the iOS Simulator (simulators use the macOS kernel and have no ANE hardware).
+- **First run**: requires internet access so Terminus can download and cache the exact `kernelcache` matching your device's build (`kern.osversion`).
+- **Risk**: ANE kernel exploitation and offset/layout mismatches on unvalidated builds can cause a **kernel panic (device reboot)**. The exploits are non-persistent; rebooting returns the phone to stock iOS.
 
 ---
+
+## Build (GitHub Actions)
+
+Push to any branch or run **Actions → `Dopamine: build and upload`** (`workflow_dispatch`). It runs on `macos-latest`, provisions Procursus, Theos, `trustcache`, and bootstraps, and runs `gmake NIGHTLY=1`, uploading the unsigned/ad-hoc `Dopamine.ipa` artifact.
+
+Sign with an Apple Development certificate and a provisioning profile covering your device UDID (AltStore, Sideloadly, or `codesign` + `devicectl device install app`).
 
 ## Credits
 
-- **opa334** — [Dopamine](https://github.com/opa334/Dopamine)
+- **opa334** and the Dopamine team — [Dopamine](https://github.com/opa334/Dopamine)
 - **0xjohnny & The Revealer Project** — [Terminus](https://github.com/Revealer-team/Terminus)
 - **staturnzz & TheRealClarity** — [momentarius](https://github.com/staturnzz/momentarius)
+- **HHNiOS** — original [Dopamine_Terminus](https://github.com/HHNiOS/Dopamine_Terminus) integration
 
 ## License
 
-See [LICENSE.md](LICENSE.md).
+See [LICENSE.md](LICENSE.md). Terminus is GPLv3 with exceptions for Dopamine; Cyanide / other external components retain their own licenses where referenced.

@@ -8,6 +8,7 @@
 #import "DOEnvironmentManager.h"
 #import "UIImage+JPEG2000.h"
 
+#include <string.h>
 #import <sys/sysctl.h>
 #import <sys/mount.h>
 #import <sys/utsname.h>
@@ -241,8 +242,30 @@ extern char **environ;
     return false;
 }
 
+- (BOOL)canRunTerminusKRW
+{
+    NSString *osVer = [self systemVersion];
+    BOOL inRange = ([osVer compare:@"27.0" options:NSNumericSearch] != NSOrderedAscending &&
+                    [osVer compare:@"27.2.1" options:NSNumericSearch] != NSOrderedDescending);
+    if (!inRange) return NO;
+
+    for (DOExploit *exploit in [[DOExploitManager sharedManager] availableExploitsForType:EXPLOIT_TYPE_KERNEL]) {
+        if ([exploit.identifier isEqualToString:@"com.opa334.terminus"]) return YES;
+    }
+    return NO;
+}
+
 - (NSString *)versionSupportString
 {
+    if ([self canRunTerminusKRW] && ![self isSupported]) {
+        struct utsname u;
+        uname(&u);
+        if (strcmp(u.machine, "iPhone19,4") == 0) {
+            return @"iOS 27.0 - 27.2.1 (Terminus KRW · iPhone Duo)";
+        }
+        return @"iOS 27.0 - 27.2.1 (Terminus KRW · SPTM, no bypass)";
+    }
+
     cpu_subtype_t cpuFamily = 0;
     size_t cpuFamilySize = sizeof(cpuFamily);
     sysctlbyname("hw.cpufamily", &cpuFamily, &cpuFamilySize, NULL, 0);
