@@ -42,7 +42,9 @@
 
 ## Build (GitHub Actions)
 
-Push to any branch or run **Actions → `Dopamine: build and upload`** (`workflow_dispatch`). It runs on `macos-latest`, provisions Procursus, Theos, `trustcache`, and bootstraps, and runs `gmake NIGHTLY=1`, uploading the unsigned/ad-hoc `Dopamine.ipa` artifact.
+Push to any branch or run **Actions → `Dopamine: build and upload`** (`workflow_dispatch`). It runs on GitHub's `xcode-27` runner with **Xcode 27.1 / iOS 27 SDK**, provisions Procursus, Theos, `trustcache`, and bootstraps, and runs `gmake NIGHTLY=1`, uploading the unsigned/ad-hoc `Dopamine.ipa` artifact.
+
+> **Why `xcode-27` and not `macos-latest`?** `macos-latest` (`macos-26` image) defaults to Xcode 26.6 / iOS 26 SDK, where `HOST_VM_INFO64_COUNT` is not `0x68` (104). Terminus's `krw_bulk.m` hard-asserts `HOST_VM_INFO64_COUNT == 0x68` because its `host_statistics64` ANE cache primitive depends on the **iOS 27** VM statistics ABI — building against the iOS 26 SDK would fail the assert (or produce wrong runtime sizes if bypassed). Building with the iOS 27 SDK matches upstream Terminus's own CI (`runs-on: xcode-27`).
 
 Sign with an Apple Development certificate and a provisioning profile covering your device UDID (AltStore, Sideloadly, or `codesign` + `devicectl device install app`).
 
