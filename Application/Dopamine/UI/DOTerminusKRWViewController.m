@@ -63,7 +63,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.autorunRC = [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-autorun"];
+    self.autorunRC = [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -441,8 +442,10 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
             [self updateButtonsForBusy:NO ready:YES];
             if (self.autorunMode) {
                 if (self.autorunRC) {
-                    [self appendLog:@"[autorun] KRW ready; running RemoteCall getpid self-test"];
-                    [self runRCOperation:NO completion:^(BOOL rcOK) {
+                    BOOL overlay = [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"];
+                    [self appendLog:[NSString stringWithFormat:@"[autorun] KRW ready; running RemoteCall %@",
+                                     overlay ? @"overlay demo" : @"getpid self-test"]];
+                    [self runRCOperation:overlay completion:^(BOOL rcOK) {
                         [self stopKRWWithCompletion:^{
                             int code = (magicOK && rcOK && self.lastDeinitStatus == 0) ? 0 : 5;
                             [self appendLog:[NSString stringWithFormat:@"[autorun] rcOK=%d deinit=%d exit=%d", rcOK ? 1 : 0, self.lastDeinitStatus, code]];
