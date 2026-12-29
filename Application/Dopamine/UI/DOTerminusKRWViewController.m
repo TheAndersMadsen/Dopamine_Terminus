@@ -58,6 +58,13 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 {
     [super viewDidLoad];
     self.autorunMode = [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
+    if (self.autorunMode) {
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        if (docs.length) {
+            [[NSFileManager defaultManager] removeItemAtPath:
+                [docs stringByAppendingPathComponent:@"terminus_autorun.log"] error:nil];
+        }
+    }
     self.title = @"Terminus KRW Lab";
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.workerQueue = dispatch_queue_create("com.opa334.dopamine.terminus-krw-lab", DISPATCH_QUEUE_SERIAL);
@@ -165,7 +172,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     [stack addArrangedSubview:headline];
 
     UILabel *sub = [self makeValueLabelWithFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium] color:[UIColor secondaryLabelColor]];
-    sub.text = [NSString stringWithFormat:@"%@ · iOS %@ (%@) · Latest Terminus main (ab98ffe0)", machine, osVer, build];
+    sub.text = [NSString stringWithFormat:@"%@ · iOS %@ (%@) · Latest Terminus main (b13ceb9)", machine, osVer, build];
     [stack addArrangedSubview:sub];
 
     self.statusLabel = [self makeValueLabelWithFont:[UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightSemibold] color:[UIColor secondaryLabelColor]];
@@ -327,6 +334,13 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 
     [self appendLog:@"=== Starting Terminus krw_init (ANE exploit + KASLR) ==="];
     [self appendLog:@"If prompted by iOS for local network / cellular permission, allow it so kernelcache can download."];
+    if (self.autorunMode) {
+        DOEnvironmentManager *environment = [DOEnvironmentManager sharedManager];
+        [self appendLog:[NSString stringWithFormat:
+            @"[autorun] environment: isSupported=%d canRunTerminusKRW=%d arm64e=%d SPTM=%d",
+            environment.isSupported, environment.canRunTerminusKRW,
+            environment.isArm64e, environment.isSPTM]];
+    }
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(self.workerQueue, ^{

@@ -257,7 +257,7 @@ extern char **environ;
 
 - (NSString *)versionSupportString
 {
-    if ([self canRunTerminusKRW] && ![self isSupported]) {
+    if ([self canRunTerminusKRW]) {
         struct utsname u;
         uname(&u);
         if (strcmp(u.machine, "iPhone19,4") == 0) {

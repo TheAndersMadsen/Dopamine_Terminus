@@ -137,20 +137,23 @@
     //Jailbreak Button
     BOOL isJailbroken = [[DOEnvironmentManager sharedManager] isJailbroken] || [[DOEnvironmentManager sharedManager] isJailbrokenWithOtherJailbreak];
     BOOL isSupported = [[DOEnvironmentManager sharedManager] isSupported];
-    BOOL canTerminusKRW = !isSupported && [[DOEnvironmentManager sharedManager] canRunTerminusKRW];
+    BOOL canTerminusKRW = [[DOEnvironmentManager sharedManager] canRunTerminusKRW];
 
     NSString *jailbreakButtonTitle = [self jailbreakButtonTitle];
         
     UIImage *jailbreakButtonImage;
-    if (isSupported)
-        jailbreakButtonImage = [UIImage systemImageNamed:@"lock.open" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
-    else if (canTerminusKRW)
+    if (canTerminusKRW)
         jailbreakButtonImage = [UIImage systemImageNamed:@"cpu" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
+    else if (isSupported)
+        jailbreakButtonImage = [UIImage systemImageNamed:@"lock.open" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
     else
         jailbreakButtonImage = [UIImage systemImageNamed:@"lock.slash" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
     
     self.jailbreakBtn = [[DOJailbreakButton alloc] initWithAction: [UIAction actionWithTitle:jailbreakButtonTitle image:jailbreakButtonImage identifier:@"jailbreak" handler:^(__kindof UIAction * _Nonnull action) {
-        if (![[DOEnvironmentManager sharedManager] isSupported] && [[DOEnvironmentManager sharedManager] canRunTerminusKRW]) {
+        // Terminus-only devices must never enter DOJailbreaker. On Duo the
+        // generic support check can be true without an SPTM/PPL bypass, which
+        // would send the app down patchfinding/bootstrap instead of KRW Lab.
+        if ([[DOEnvironmentManager sharedManager] canRunTerminusKRW]) {
             [self.navigationController pushViewController:[[DOTerminusKRWViewController alloc] init] animated:YES];
             return;
         }
@@ -201,8 +204,10 @@
     BOOL removeJailbreakEnabled = [[DOPreferenceManager sharedManager] boolPreferenceValueForKey:@"removeJailbreakEnabled" fallback:NO];
 
     NSString *jailbreakButtonTitle = DOLocalizedString(@"Button_Jailbreak_Title");
-    if (!isSupported)
-        jailbreakButtonTitle = [[DOEnvironmentManager sharedManager] canRunTerminusKRW] ? @"Terminus KRW" : DOLocalizedString(@"Unsupported");
+    if ([[DOEnvironmentManager sharedManager] canRunTerminusKRW])
+        jailbreakButtonTitle = @"Terminus KRW";
+    else if (!isSupported)
+        jailbreakButtonTitle = DOLocalizedString(@"Unsupported");
     else if (isJailbroken)
         jailbreakButtonTitle = DOLocalizedString(@"Status_Title_Jailbroken");
     else if (removeJailbreakEnabled)
