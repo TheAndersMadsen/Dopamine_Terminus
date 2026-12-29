@@ -6852,79 +6852,79 @@
 		C9C63E9ED37046A0A176C3E3 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.h";
-			path = "rc/demo_target.h";
+			path = "demo_target.h";
 			sourceTree = "<group>";
 		};
 		2FBCB695C49241969320B913 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.objc";
-			path = "rc/demo_target.m";
+			path = "demo_target.m";
 			sourceTree = "<group>";
 		};
 		26650887AB94468894577CAE = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.h";
-			path = "rc/rc_compat.h";
+			path = "rc_compat.h";
 			sourceTree = "<group>";
 		};
 		E2FC5E38D0E944C2B2875161 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.objc";
-			path = "rc/rc_compat.m";
+			path = "rc_compat.m";
 			sourceTree = "<group>";
 		};
 		B9CBB4B9FBC24B4EB24AE03E = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.h";
-			path = "rc/bulk_session_lease.h";
+			path = "bulk_session_lease.h";
 			sourceTree = "<group>";
 		};
 		59D67E8B32BF43F586BCAD32 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.objc";
-			path = "rc/bulk_session_lease.m";
+			path = "bulk_session_lease.m";
 			sourceTree = "<group>";
 		};
 		B9A6F856B7FD491E8FC59994 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.h";
-			path = "rc/remotecall.h";
+			path = "remotecall.h";
 			sourceTree = "<group>";
 		};
 		14D5B3E71A424DC293B90201 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.objc";
-			path = "rc/remotecall.m";
+			path = "remotecall.m";
 			sourceTree = "<group>";
 		};
 		9A0F9E85A64543A794FC5C2E = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.h";
-			path = "rc/remotecall/layout.h";
+			path = "remotecall/layout.h";
 			sourceTree = "<group>";
 		};
 		9E716160096048E29F9030B4 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.h";
-			path = "rc/remotecall/duo_milestone.h";
+			path = "remotecall/duo_milestone.h";
 			sourceTree = "<group>";
 		};
 		F3C2230261F94C4AAABBE2C5 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.objc";
-			path = "rc/remotecall/duo_milestone.m";
+			path = "remotecall/duo_milestone.m";
 			sourceTree = "<group>";
 		};
 		837F3F1BE0F84438938ADB97 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.h";
-			path = "rc/remotecall/duo_worker_io.h";
+			path = "remotecall/duo_worker_io.h";
 			sourceTree = "<group>";
 		};
 		8F57EC15877D4104BA7ADFC6 = {
 			isa = "PBXFileReference";
 			lastKnownFileType = "sourcecode.c.objc";
-			path = "rc/remotecall/duo_worker_io.m";
+			path = "remotecall/duo_worker_io.m";
 			sourceTree = "<group>";
 		};
 
