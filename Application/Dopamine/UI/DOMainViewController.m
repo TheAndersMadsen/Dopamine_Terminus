@@ -33,7 +33,10 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self setupStack];
-    if ([[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"]) {
+    NSArray<NSString *> *launchArgs = [[NSProcessInfo processInfo] arguments];
+    if ([launchArgs containsObject:@"-terminus-autorun"] ||
+        [launchArgs containsObject:@"-rc-autorun"] ||
+        [launchArgs containsObject:@"-rc-overlay-autorun"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self.navigationController pushViewController:[[DOTerminusKRWViewController alloc] init] animated:NO];
         });
