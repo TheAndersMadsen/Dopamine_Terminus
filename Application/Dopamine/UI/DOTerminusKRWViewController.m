@@ -46,6 +46,9 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 @property (nonatomic, assign) DOTerminusLastErrorFn krwLastErrorFn;
 
 @property (nonatomic) BOOL operationInFlight;
+@property (nonatomic) BOOL autorunMode;
+@property (nonatomic) BOOL autorunStarted;
+@property (nonatomic) int lastDeinitStatus;
 
 @end
 
@@ -54,6 +57,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    self.autorunMode = [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     self.title = @"Terminus KRW Lab";
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.workerQueue = dispatch_queue_create("com.opa334.dopamine.terminus-krw-lab", DISPATCH_QUEUE_SERIAL);
@@ -266,14 +270,47 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 {
     if (!line.length) return;
     dispatch_async(dispatch_get_main_queue(), ^{
+        NSLog(@"[TerminusKRW] %@", line);
         NSDateFormatter *df = [NSDateFormatter new];
         df.dateFormat = @"HH:mm:ss.SSS";
         NSString *stamp = [df stringFromDate:[NSDate date]];
         NSString *entry = [NSString stringWithFormat:@"[%@] %@\n", stamp, line];
+        if (self.autorunMode) {
+            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            if (docs.length) {
+                NSString *path = [docs stringByAppendingPathComponent:@"terminus_autorun.log"];
+                NSFileManager *fm = [NSFileManager defaultManager];
+                if (![fm fileExistsAtPath:path]) {
+                    [fm createFileAtPath:path contents:nil attributes:nil];
+                }
+                NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+                if (fh) {
+                    @try {
+                        [fh seekToEndOfFile];
+                        [fh writeData:[entry dataUsingEncoding:NSUTF8StringEncoding]];
+                    } @catch (__unused NSException *e) {}
+                    [fh closeFile];
+                }
+            }
+        }
         self.logView.text = [self.logView.text stringByAppendingString:entry];
         if (self.logView.text.length) {
             [self.logView scrollRangeToVisible:NSMakeRange(self.logView.text.length - 1, 0)];
         }
+    });
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    if (!self.autorunMode || self.autorunStarted) return;
+    self.autorunStarted = YES;
+    [self appendLog:@"[autorun] -terminus-autorun detected; starting krw_init"];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self startTapped];
     });
 }
 
@@ -315,6 +352,12 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
                 self.verifyLabel.textColor = [UIColor systemRedColor];
                 self.operationInFlight = NO;
                 [self updateButtonsForBusy:NO ready:NO];
+                if (self.autorunMode) {
+                    [self appendLog:@"[autorun] krw_init failed; exiting 1"];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        exit(1);
+                    });
+                }
             });
             return;
         }
@@ -344,6 +387,16 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
             }
             self.operationInFlight = NO;
             [self updateButtonsForBusy:NO ready:YES];
+            if (self.autorunMode) {
+                [self appendLog:[NSString stringWithFormat:@"[autorun] init done magicOK=%d; running krw_deinit", magicOK ? 1 : 0]];
+                [self stopKRWWithCompletion:^{
+                    int code = (magicOK && self.lastDeinitStatus == 0) ? 0 : (magicOK ? 3 : 4);
+                    [self appendLog:[NSString stringWithFormat:@"[autorun] deinit status=%d exit=%d", self.lastDeinitStatus, code]];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        exit(code);
+                    });
+                }];
+            }
         });
     });
 }
@@ -375,6 +428,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self) {
+                self.lastDeinitStatus = status;
                 self.statusLabel.text = (status == 0) ? @"Status: INACTIVE (restored)" : @"Status: DEINIT WARNING";
                 self.statusLabel.textColor = [UIColor secondaryLabelColor];
                 self.verifyLabel.text = @"Kread check:   —";
