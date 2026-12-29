@@ -2,7 +2,7 @@
 
 > **⚠️ Experimental Research Build — Not for Daily Use**
 >
-> Built on [`HHNiOS/Dopamine_Terminus`](https://github.com/HHNiOS/Dopamine_Terminus) (based on [`opa334/Dopamine`](https://github.com/opa334/Dopamine) `3.x`) and pinned to the latest [`Revealer-team/Terminus`](https://github.com/Revealer-team/Terminus) `main` (`ab98ffe002422df52f26d3480f6e839ac982f51f` — *Resolve RemoteCall layouts dynamically*).
+> Built on [`HHNiOS/Dopamine_Terminus`](https://github.com/HHNiOS/Dopamine_Terminus) (based on [`opa334/Dopamine`](https://github.com/opa334/Dopamine) `3.x`) and pinned to the latest [`Revealer-team/Terminus`](https://github.com/Revealer-team/Terminus) `main` (`b13ceb9300d336c7758c9d3368265a59d7bbccf7`, including the bounded KASLR memory-pressure fix from `413245e`).
 >
 > **Not an official Dopamine release.** For a full rootless jailbreak, always prefer official releases from opa334 and the Dopamine team.
 
@@ -11,10 +11,10 @@
 ## What This Fork Fixes vs. `HHNiOS/Dopamine_Terminus`
 
 1. **Clean, valid `project.pbxproj`** — `HHNiOS`'s root commit spliced duplicate `PBX*` sections into `project.pbxproj` (254 duplicate object UUIDs, shared build phases between `momentarius` and `terminus`, and `terminus` folder-synchronization pointing into `momentarius`). This build starts from clean upstream `opa334/Dopamine@85bbf53` and adds `terminus` with **explicit, disjoint build phases and file lists** — no headermap collisions, no folder-sync cross-contamination.
-2. **Terminus `.hwx` templates actually bundled** — all 12 ANE HWX templates (`ab98ffe0`) are copied into both `terminus.framework/` and `Dopamine.app/` (main-bundle fallback lookup in `krw.m`).
+2. **Terminus `.hwx` templates actually bundled** — all 12 ANE HWX templates are copied into both `terminus.framework/` and `Dopamine.app/` (main-bundle fallback lookup in `krw.m`).
 3. **Builds on modern Xcode (27)** — `terminus.framework` disables header maps (`USE_HEADERMAP = NO`, fixing `libgrabkernel2`'s `#include "utils.h"` colliding with other exploits' `utils.h`), disables explicit module precompilation races (`CLANG_ENABLE_EXPLICIT_MODULES = NO`), and builds universal `arm64` + `arm64e`.
-4. **Latest Terminus source sync** — `krw/`, `kaslr/`, all 12 `.hwx` models, `libgrabkernel2`, and `partial` are byte-identical to `Revealer-team/Terminus@ab98ffe0`.
-5. **iPhone Duo / SPTM-aware UI + Terminus KRW Lab** — on iOS `27.0–27.2.1` devices where Terminus is supported but no PPL/SPTM bypass exists (e.g. **iPhone Duo `iPhone19,4` on A20 Pro**), the main button becomes **“Terminus KRW”** and opens a dedicated **Terminus KRW Lab** screen instead of a dead “Unsupported” button.
+4. **Latest Terminus source sync** — `krw/`, all 12 `.hwx` models, `libgrabkernel2`, and `partial` match `Revealer-team/Terminus@ab98ffe0`; `kaslr/kaslr_slide.c` is updated to `b13ceb9`. The embedded `Partial` Objective-C class is renamed `KRWPartial` so it no longer collides with Dopamine's own copy at runtime.
+5. **iPhone Duo / SPTM-aware UI + Terminus KRW Lab** — on iOS `27.0–27.2.1` devices where Terminus is supported (e.g. **iPhone Duo `iPhone19,4` on A20 Pro**), the main button becomes **“Terminus KRW”** and always opens the dedicated **Terminus KRW Lab** instead of entering the unsupported full-jailbreak flow.
    - Initializes `krw_init` with live stage logging (KASLR + ANE kernel R/W), reports `kernelBase` / `kernelSlide`, and performs a non-destructive kernel read of `MH_MAGIC_64` at the kernel base to prove read access.
    - **Stop & Restore** calls `krw_deinit()` to restore the socket queue cleanly.
    - Automatic `krw_deinit()` on leaving the screen, app backgrounding (with background-task assertion), and app termination — mirroring upstream Terminus's panic-avoidance lifecycle.
@@ -47,6 +47,20 @@ Push to any branch or run **Actions → `Dopamine: build and upload`** (`workflo
 > **Why `xcode-27` and not `macos-latest`?** `macos-latest` (`macos-26` image) defaults to Xcode 26.6 / iOS 26 SDK, where `HOST_VM_INFO64_COUNT` is not `0x68` (104). Terminus's `krw_bulk.m` hard-asserts `HOST_VM_INFO64_COUNT == 0x68` because its `host_statistics64` ANE cache primitive depends on the **iOS 27** VM statistics ABI — building against the iOS 26 SDK would fail the assert (or produce wrong runtime sizes if bypassed). Building with the iOS 27 SDK matches upstream Terminus's own CI (`runs-on: xcode-27`).
 
 Sign with an Apple Development certificate and a provisioning profile covering your device UDID (AltStore, Sideloadly, or `codesign` + `devicectl device install app`).
+
+## Headless on-device verification
+
+After installing the signed app, the Terminus lab can run without screen taps:
+
+```sh
+xcrun devicectl device process launch \
+  --device <UDID> --terminate-existing --console --timeout 240 \
+  com.opa334.Dopamine -- -terminus-autorun
+```
+
+Autorun performs `krw_init`, verifies a four-byte `MH_MAGIC_64` read at the runtime kernel base, runs `krw_deinit`, and exits `0` only when initialization, verification, and cleanup all succeed. It writes `Documents/terminus_autorun.log` in Dopamine's data container.
+
+Verified on a physical **iPhone Duo (`iPhone19,4`), iOS 27.2.1 (`24B91034`)**: Terminus selected its stable socket carrier, the kernel-header read returned `0xfeedfacf`, deinitialization returned `0`, and the app exited `0`. This validates native Dopamine → Terminus kernel R/W; it does **not** imply that the full rootless jailbreak is available.
 
 ## Credits
 
