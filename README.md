@@ -62,6 +62,36 @@ Autorun performs `krw_init`, verifies a four-byte `MH_MAGIC_64` read at the runt
 
 Verified on a physical **iPhone Duo (`iPhone19,4`), iOS 27.2.1 (`24B91034`)**: Terminus selected its stable socket carrier, the kernel-header read returned `0xfeedfacf`, deinitialization returned `0`, and the app exited `0`. This validates native Dopamine → Terminus kernel R/W; it does **not** imply that the full rootless jailbreak is available.
 
+## RemoteCall (Duo)
+
+The KRW Lab now also embeds Terminus's own RemoteCall engine from
+[`Revealer-team/Terminus@ab98ffe0`](https://github.com/Revealer-team/Terminus)
+(`demo/app`: `demo_target`, `remotecall/duo_milestone`, `remotecall/duo_worker_io`,
+`rc_compat`, `bulk_session_lease`, `remotecall`, vendored under
+`Application/Dopamine/Exploits/terminus/rc/`). It resolves the live 42-bit Duo
+layout from the running kernel — PID hash → proc → task → thread/`thread_ro`
+relationships — instead of hardcoded per-build offsets.
+
+Two new actions become available once KRW is active:
+
+- **RC: SpringBoard getpid** — attaches the Duo worker I/O, performs one
+  cross-process `getpid()` in SpringBoard, restores the target, and logs the
+  remote PID.
+- **RC: Overlay demo** — the full Terminus RemoteCall overlay milestone.
+
+Headless RemoteCall verification (no screen taps):
+
+```sh
+xcrun devicectl device process launch \
+  --device <UDID> --terminate-existing --console --timeout 240 \
+  com.opa334.Dopamine -- -rc-autorun
+```
+
+`-rc-autorun` runs `krw_init`, verifies the kernel-header read, resolves the
+Duo layout, performs the SpringBoard `getpid` RemoteCall, runs `krw_deinit`,
+and exits `0` only when every stage succeeds. Progress is logged to
+`Documents/terminus_autorun.log` and to the launch console.
+
 ## Credits
 
 - **opa334** and the Dopamine team — [Dopamine](https://github.com/opa334/Dopamine)
