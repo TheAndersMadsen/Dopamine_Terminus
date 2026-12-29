@@ -39,6 +39,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 @property (nonatomic, strong) UIButton *rcPIDButton;
 @property (nonatomic, strong) UIButton *rcOverlayButton;
 @property (nonatomic, strong) UIButton *fiveIconButton;
+@property (nonatomic, strong) UIButton *snowButton;
 @property (nonatomic, strong) UITextView *logView;
 
 @property (nonatomic) dispatch_queue_t workerQueue;
@@ -66,7 +67,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     [super viewDidLoad];
     self.autorunRC = [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"] ||
-                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-five-icon-autorun"];
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-five-icon-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-snow-autorun"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -296,6 +298,18 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     self.fiveIconButton = fiveIconButton;
     [stack addArrangedSubview:fiveIconButton];
 
+    UIButton *snowButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [snowButton setTitle:@"Snow (SpringBoard)" forState:UIControlStateNormal];
+    [snowButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [snowButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    snowButton.backgroundColor = [UIColor systemCyanColor];
+    snowButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    snowButton.layer.cornerRadius = 10;
+    [snowButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [snowButton addTarget:self action:@selector(snowTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.snowButton = snowButton;
+    [stack addArrangedSubview:snowButton];
+
     self.logView = [[UITextView alloc] init];
     self.logView.editable = NO;
     self.logView.font = [UIFont monospacedSystemFontOfSize:11.5 weight:UIFontWeightRegular];
@@ -325,6 +339,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     self.rcPIDButton.enabled = !busy && ready && [self functionsAvailable];
     self.rcOverlayButton.enabled = self.rcPIDButton.enabled;
     self.fiveIconButton.enabled = self.rcPIDButton.enabled;
+    self.snowButton.enabled = self.rcPIDButton.enabled;
 }
 
 - (void)appendLog:(NSString *)line
@@ -460,8 +475,9 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
                     NSInteger mode = 0;
                     if ([[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"]) mode = 1;
                     else if ([[[NSProcessInfo processInfo] arguments] containsObject:@"-five-icon-autorun"]) mode = 2;
+                    else if ([[[NSProcessInfo processInfo] arguments] containsObject:@"-snow-autorun"]) mode = 3;
                     [self appendLog:[NSString stringWithFormat:@"[autorun] KRW ready; running RemoteCall %@",
-                                     mode == 2 ? @"five-icon demo" : (mode == 1 ? @"overlay demo" : @"getpid self-test")]];
+                                     mode == 3 ? @"snow demo" : (mode == 2 ? @"five-icon demo" : (mode == 1 ? @"overlay demo" : @"getpid self-test"))]];
                     [self runRCOperation:mode completion:^(BOOL rcOK) {
                         [self stopKRWWithCompletion:^{
                             int code = (magicOK && rcOK && self.lastDeinitStatus == 0) ? 0 : 5;
@@ -508,6 +524,11 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     [self runRCOperation:2 completion:nil];
 }
 
+- (void)snowTapped
+{
+    [self runRCOperation:3 completion:nil];
+}
+
 - (void)runRCOperation:(NSInteger)mode completion:(void (^)(BOOL passed))completion
 {
     if (!self.krwIsReadyFn || !self.krwIsReadyFn()) {
@@ -519,7 +540,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     self.operationInFlight = YES;
     [self updateButtonsForBusy:YES ready:YES];
     [self appendLog:[NSString stringWithFormat:@"=== RemoteCall %@: resolving live layout ===",
-                     mode == 2 ? @"five-icon" : (mode == 1 ? @"overlay" : @"getpid")]];
+                     mode == 3 ? @"snow" : (mode == 2 ? @"five-icon" : (mode == 1 ? @"overlay" : @"getpid"))]];
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(self.workerQueue, ^{
@@ -568,7 +589,11 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
         [self appendLog:[NSString stringWithFormat:@"RC attach=%d %@", attached ? 1 : 0,
                          error ? error.localizedDescription : @""]];
         if (attached) {
-            if (mode == 2) {
+            if (mode == 3) {
+                passed = krw_duo_snow_demo(^(NSString *line) {
+                    [self appendLog:line];
+                }, &error);
+            } else if (mode == 2) {
                 passed = krw_duo_five_icon_demo(^(NSString *line) {
                     [self appendLog:line];
                 }, &error);
@@ -590,7 +615,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
             RCDuoWorkerIOClose(&io);
         }
         [self appendLog:[NSString stringWithFormat:@"RemoteCall %@: %@ remotePID=%d %@",
-                         mode == 2 ? @"five-icon" : (mode == 1 ? @"overlay" : @"getpid"),
+                         mode == 3 ? @"snow" : (mode == 2 ? @"five-icon" : (mode == 1 ? @"overlay" : @"getpid")),
                          passed ? @"PASS" : @"FAIL", remotePID,
                          error ? error.localizedDescription : @""]];
         finish();
