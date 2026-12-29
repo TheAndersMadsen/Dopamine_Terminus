@@ -38,6 +38,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 @property (nonatomic, strong) UIButton *stopButton;
 @property (nonatomic, strong) UIButton *rcPIDButton;
 @property (nonatomic, strong) UIButton *rcOverlayButton;
+@property (nonatomic, strong) UIButton *fiveIconButton;
 @property (nonatomic, strong) UITextView *logView;
 
 @property (nonatomic) dispatch_queue_t workerQueue;
@@ -64,7 +65,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 {
     [super viewDidLoad];
     self.autorunRC = [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-autorun"] ||
-                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"];
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-five-icon-autorun"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -282,6 +284,18 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     [rcStack addArrangedSubview:self.rcOverlayButton];
     [stack addArrangedSubview:rcStack];
 
+    UIButton *fiveIconButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [fiveIconButton setTitle:@"Five icons (Home Screen)" forState:UIControlStateNormal];
+    [fiveIconButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [fiveIconButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    fiveIconButton.backgroundColor = [UIColor systemTealColor];
+    fiveIconButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    fiveIconButton.layer.cornerRadius = 10;
+    [fiveIconButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [fiveIconButton addTarget:self action:@selector(fiveIconTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.fiveIconButton = fiveIconButton;
+    [stack addArrangedSubview:fiveIconButton];
+
     self.logView = [[UITextView alloc] init];
     self.logView.editable = NO;
     self.logView.font = [UIFont monospacedSystemFontOfSize:11.5 weight:UIFontWeightRegular];
@@ -310,6 +324,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     self.stopButton.enabled = !busy && ready;
     self.rcPIDButton.enabled = !busy && ready && [self functionsAvailable];
     self.rcOverlayButton.enabled = self.rcPIDButton.enabled;
+    self.fiveIconButton.enabled = self.rcPIDButton.enabled;
 }
 
 - (void)appendLog:(NSString *)line
@@ -442,10 +457,12 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
             [self updateButtonsForBusy:NO ready:YES];
             if (self.autorunMode) {
                 if (self.autorunRC) {
-                    BOOL overlay = [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"];
+                    NSInteger mode = 0;
+                    if ([[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"]) mode = 1;
+                    else if ([[[NSProcessInfo processInfo] arguments] containsObject:@"-five-icon-autorun"]) mode = 2;
                     [self appendLog:[NSString stringWithFormat:@"[autorun] KRW ready; running RemoteCall %@",
-                                     overlay ? @"overlay demo" : @"getpid self-test"]];
-                    [self runRCOperation:overlay completion:^(BOOL rcOK) {
+                                     mode == 2 ? @"five-icon demo" : (mode == 1 ? @"overlay demo" : @"getpid self-test")]];
+                    [self runRCOperation:mode completion:^(BOOL rcOK) {
                         [self stopKRWWithCompletion:^{
                             int code = (magicOK && rcOK && self.lastDeinitStatus == 0) ? 0 : 5;
                             [self appendLog:[NSString stringWithFormat:@"[autorun] rcOK=%d deinit=%d exit=%d", rcOK ? 1 : 0, self.lastDeinitStatus, code]];
@@ -478,15 +495,20 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 
 - (void)rcGetPIDTapped
 {
-    [self runRCOperation:NO completion:nil];
+    [self runRCOperation:0 completion:nil];
 }
 
 - (void)rcOverlayTapped
 {
-    [self runRCOperation:YES completion:nil];
+    [self runRCOperation:1 completion:nil];
 }
 
-- (void)runRCOperation:(BOOL)overlay completion:(void (^)(BOOL passed))completion
+- (void)fiveIconTapped
+{
+    [self runRCOperation:2 completion:nil];
+}
+
+- (void)runRCOperation:(NSInteger)mode completion:(void (^)(BOOL passed))completion
 {
     if (!self.krwIsReadyFn || !self.krwIsReadyFn()) {
         [self appendLog:@"RemoteCall: start KRW first"];
@@ -496,7 +518,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     if (self.operationInFlight) return;
     self.operationInFlight = YES;
     [self updateButtonsForBusy:YES ready:YES];
-    [self appendLog:[NSString stringWithFormat:@"=== RemoteCall %@: resolving live layout ===", overlay ? @"overlay" : @"getpid"]];
+    [self appendLog:[NSString stringWithFormat:@"=== RemoteCall %@: resolving live layout ===",
+                     mode == 2 ? @"five-icon" : (mode == 1 ? @"overlay" : @"getpid")]];
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(self.workerQueue, ^{
@@ -545,7 +568,11 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
         [self appendLog:[NSString stringWithFormat:@"RC attach=%d %@", attached ? 1 : 0,
                          error ? error.localizedDescription : @""]];
         if (attached) {
-            if (overlay) {
+            if (mode == 2) {
+                passed = krw_duo_five_icon_demo(^(NSString *line) {
+                    [self appendLog:line];
+                }, &error);
+            } else if (mode == 1) {
                 passed = krw_duo_remote_call(^(NSInteger stage) {
                     [self appendLog:[NSString stringWithFormat:@"RC overlay stage=%ld", (long)stage]];
                 }, ^(NSString *line) {
@@ -563,7 +590,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
             RCDuoWorkerIOClose(&io);
         }
         [self appendLog:[NSString stringWithFormat:@"RemoteCall %@: %@ remotePID=%d %@",
-                         overlay ? @"overlay" : @"getpid",
+                         mode == 2 ? @"five-icon" : (mode == 1 ? @"overlay" : @"getpid"),
                          passed ? @"PASS" : @"FAIL", remotePID,
                          error ? error.localizedDescription : @""]];
         finish();
