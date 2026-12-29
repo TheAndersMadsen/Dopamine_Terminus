@@ -3835,6 +3835,7 @@
 			path = "Resources";
 			isa = "PBXGroup";
 			children = (
+				"1BE918CAB59243ACB185B296",
 				"8C05C59E2B759F8A0097A931",
 				"8C05C59D2B759F8A0097A931",
 				"8CB94F032B59E17A0098BAFD",
@@ -4863,6 +4864,7 @@
 			isa = "PBXResourcesBuildPhase";
 			buildActionMask = "2147483647";
 			files = (
+				"0CE2D15D16164A588692BA32",
 				"8C5FF1CB301BAAF100BCA01F",
 				"8C609C9F2C19B6FA0023DD12",
 				"04DD0B372B7BA6180055DE4F",
@@ -6971,6 +6973,16 @@
 			);
 			path = "rc";
 			sourceTree = "<group>";
+		};
+		1BE918CAB59243ACB185B296 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "image.png";
+			path = "revealer_squircle.png";
+			sourceTree = "<group>";
+		};
+		0CE2D15D16164A588692BA32 = {
+			isa = "PBXBuildFile";
+			fileRef = "1BE918CAB59243ACB185B296";
 		};
 	};
 	rootObject = "8C71980D2ABF0E82003C6658";
