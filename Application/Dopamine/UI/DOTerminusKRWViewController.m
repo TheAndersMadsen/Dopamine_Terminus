@@ -5,6 +5,9 @@
 
 #import "DOTerminusKRWViewController.h"
 #import "../Jailbreak/DOEnvironmentManager.h"
+#import "../Exploits/terminus/rc/demo_target.h"
+#import "../Exploits/terminus/rc/remotecall/duo_milestone.h"
+#import "../Exploits/terminus/rc/remotecall/duo_worker_io.h"
 
 #import <dlfcn.h>
 #import <mach-o/loader.h>
@@ -33,6 +36,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 @property (nonatomic, strong) UILabel *verifyLabel;
 @property (nonatomic, strong) UIButton *startButton;
 @property (nonatomic, strong) UIButton *stopButton;
+@property (nonatomic, strong) UIButton *rcPIDButton;
+@property (nonatomic, strong) UIButton *rcOverlayButton;
 @property (nonatomic, strong) UITextView *logView;
 
 @property (nonatomic) dispatch_queue_t workerQueue;
@@ -47,6 +52,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 
 @property (nonatomic) BOOL operationInFlight;
 @property (nonatomic) BOOL autorunMode;
+@property (nonatomic) BOOL autorunRC;
 @property (nonatomic) BOOL autorunStarted;
 @property (nonatomic) int lastDeinitStatus;
 
@@ -57,7 +63,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.autorunMode = [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
+    self.autorunRC = [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-autorun"];
+    self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         if (docs.length) {
@@ -245,6 +252,35 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
     [btnStack addArrangedSubview:self.stopButton];
     [stack addArrangedSubview:btnStack];
 
+    UIStackView *rcStack = [[UIStackView alloc] init];
+    rcStack.axis = UILayoutConstraintAxisHorizontal;
+    rcStack.spacing = 12;
+    rcStack.distribution = UIStackViewDistributionFillEqually;
+
+    self.rcPIDButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.rcPIDButton setTitle:@"RC: SpringBoard getpid" forState:UIControlStateNormal];
+    [self.rcPIDButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [self.rcPIDButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    self.rcPIDButton.backgroundColor = [UIColor systemIndigoColor];
+    self.rcPIDButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.rcPIDButton.layer.cornerRadius = 10;
+    [self.rcPIDButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [self.rcPIDButton addTarget:self action:@selector(rcGetPIDTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    self.rcOverlayButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.rcOverlayButton setTitle:@"RC: Overlay demo" forState:UIControlStateNormal];
+    [self.rcOverlayButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [self.rcOverlayButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    self.rcOverlayButton.backgroundColor = [UIColor systemIndigoColor];
+    self.rcOverlayButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    self.rcOverlayButton.layer.cornerRadius = 10;
+    [self.rcOverlayButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [self.rcOverlayButton addTarget:self action:@selector(rcOverlayTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    [rcStack addArrangedSubview:self.rcPIDButton];
+    [rcStack addArrangedSubview:self.rcOverlayButton];
+    [stack addArrangedSubview:rcStack];
+
     self.logView = [[UITextView alloc] init];
     self.logView.editable = NO;
     self.logView.font = [UIFont monospacedSystemFontOfSize:11.5 weight:UIFontWeightRegular];
@@ -271,6 +307,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 {
     self.startButton.enabled = !busy && !ready && [self functionsAvailable];
     self.stopButton.enabled = !busy && ready;
+    self.rcPIDButton.enabled = !busy && ready && [self functionsAvailable];
+    self.rcOverlayButton.enabled = self.rcPIDButton.enabled;
 }
 
 - (void)appendLog:(NSString *)line
@@ -402,14 +440,27 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
             self.operationInFlight = NO;
             [self updateButtonsForBusy:NO ready:YES];
             if (self.autorunMode) {
-                [self appendLog:[NSString stringWithFormat:@"[autorun] init done magicOK=%d; running krw_deinit", magicOK ? 1 : 0]];
-                [self stopKRWWithCompletion:^{
-                    int code = (magicOK && self.lastDeinitStatus == 0) ? 0 : (magicOK ? 3 : 4);
-                    [self appendLog:[NSString stringWithFormat:@"[autorun] deinit status=%d exit=%d", self.lastDeinitStatus, code]];
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        exit(code);
-                    });
-                }];
+                if (self.autorunRC) {
+                    [self appendLog:@"[autorun] KRW ready; running RemoteCall getpid self-test"];
+                    [self runRCOperation:NO completion:^(BOOL rcOK) {
+                        [self stopKRWWithCompletion:^{
+                            int code = (magicOK && rcOK && self.lastDeinitStatus == 0) ? 0 : 5;
+                            [self appendLog:[NSString stringWithFormat:@"[autorun] rcOK=%d deinit=%d exit=%d", rcOK ? 1 : 0, self.lastDeinitStatus, code]];
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                exit(code);
+                            });
+                        }];
+                    }];
+                } else {
+                    [self appendLog:[NSString stringWithFormat:@"[autorun] init done magicOK=%d; running krw_deinit", magicOK ? 1 : 0]];
+                    [self stopKRWWithCompletion:^{
+                        int code = (magicOK && self.lastDeinitStatus == 0) ? 0 : (magicOK ? 3 : 4);
+                        [self appendLog:[NSString stringWithFormat:@"[autorun] deinit status=%d exit=%d", self.lastDeinitStatus, code]];
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                            exit(code);
+                        });
+                    }];
+                }
             }
         });
     });
@@ -418,6 +469,102 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 - (void)stopTapped
 {
     [self stopKRWWithCompletion:nil];
+}
+
+#pragma mark - RemoteCall (Terminus demo engine, Duo layout)
+
+- (void)rcGetPIDTapped
+{
+    [self runRCOperation:NO completion:nil];
+}
+
+- (void)rcOverlayTapped
+{
+    [self runRCOperation:YES completion:nil];
+}
+
+- (void)runRCOperation:(BOOL)overlay completion:(void (^)(BOOL passed))completion
+{
+    if (!self.krwIsReadyFn || !self.krwIsReadyFn()) {
+        [self appendLog:@"RemoteCall: start KRW first"];
+        if (completion) completion(NO);
+        return;
+    }
+    if (self.operationInFlight) return;
+    self.operationInFlight = YES;
+    [self updateButtonsForBusy:YES ready:YES];
+    [self appendLog:[NSString stringWithFormat:@"=== RemoteCall %@: resolving live layout ===", overlay ? @"overlay" : @"getpid"]];
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.workerQueue, ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        __block BOOL passed = NO;
+        __block pid_t remotePID = -1;
+        __block NSError *error = nil;
+
+        void (^finish)(void) = ^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.operationInFlight = NO;
+                [self updateButtonsForBusy:NO ready:YES];
+                if (completion) completion(passed);
+            });
+        };
+
+        NSString *layoutError = nil;
+        if (!RCDemoResolveTarget(&layoutError)) {
+            [self appendLog:[NSString stringWithFormat:@"RC layout resolve FAILED: %@", layoutError ?: @"unknown"]];
+            finish();
+            return;
+        }
+        const RCDemoLayout *layout = RCDemoCurrentLayout();
+        [self appendLog:[NSString stringWithFormat:@"RC target=%@ va_bits=%u self_proc=0x%llx self_task=0x%llx",
+                         RCDemoCurrentTarget() == RCDemoTargetDuo ? @"Duo" : @"legacy/unsupported",
+                         layout ? layout->kernel_va_bits : 0,
+                         layout ? layout->self_proc : 0,
+                         layout ? layout->self_task : 0]];
+        if (RCDemoCurrentTarget() != RCDemoTargetDuo) {
+            [self appendLog:@"RemoteCall: this build supports the Duo layout only"];
+            finish();
+            return;
+        }
+
+        RCDuoWorkerIOPrepareLocalToken();
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            RCDuoWorkerIOServer();
+        });
+
+        RCDuoWorkerIO io = {.fd = -1};
+        BOOL connected = RCDuoWorkerIOConnect(&io, NULL, &error);
+        [self appendLog:[NSString stringWithFormat:@"RC worker connect=%d %@", connected ? 1 : 0,
+                         error ? error.localizedDescription : @""]];
+        BOOL attached = connected && krw_duo_attach_worker_io(&io, &error);
+        [self appendLog:[NSString stringWithFormat:@"RC attach=%d %@", attached ? 1 : 0,
+                         error ? error.localizedDescription : @""]];
+        if (attached) {
+            if (overlay) {
+                passed = krw_duo_remote_call(^(NSInteger stage) {
+                    [self appendLog:[NSString stringWithFormat:@"RC overlay stage=%ld", (long)stage]];
+                }, ^(NSString *line) {
+                    [self appendLog:line];
+                }, &error);
+            } else {
+                passed = krw_duo_getpid(&remotePID, ^(NSString *line) {
+                    [self appendLog:line];
+                }, &error);
+            }
+            krw_duo_detach_worker_io();
+        }
+        if (io.fd >= 0 && !krw_duo_worker_io_quarantined()) {
+            RCDuoWorkerIOQuiesce(&io, NULL);
+            RCDuoWorkerIOClose(&io);
+        }
+        [self appendLog:[NSString stringWithFormat:@"RemoteCall %@: %@ remotePID=%d %@",
+                         overlay ? @"overlay" : @"getpid",
+                         passed ? @"PASS" : @"FAIL", remotePID,
+                         error ? error.localizedDescription : @""]];
+        finish();
+    });
 }
 
 - (void)stopKRWWithCompletion:(dispatch_block_t _Nullable)completion

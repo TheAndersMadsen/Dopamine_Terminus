@@ -5045,6 +5045,12 @@
 				"042479B62B66916B0082581B",
 				"8C71981D2ABF0E82003C6658",
 				"042479A32B66916B0082581B",
+				"5C1F4D01C411407EA7AED7A0",
+				"35917041A9DE43B184F410E6",
+				"0677A466040A4A2082262F1E",
+				"8AA988650274488B953AB0A6",
+				"4E018290CB264849AEADF7CA",
+				"C3E34E7F32AE46D688543D4F",
 				"6203C237080A29D6E805AD51",
 			);
 			runOnlyForDeploymentPostprocessing = "0";
@@ -5925,6 +5931,7 @@
 				"FDC16B5901E6B3F32D9A617B",
 				"EB95A93FCF5D479EA0ABC49F",
 				"F8C253A896D9F098A75C1A06",
+				"BC82068A6CA04D6797ABD88A",
 				"EE1A59D63E9A1684F887A606",
 				"AD939C6553B8DB3D23D7E3C0",
 			);
@@ -6840,6 +6847,130 @@
 		6203C237080A29D6E805AD51 = {
 			isa = "PBXBuildFile";
 			fileRef = "C37EF01345A30145C123A327";
+		};
+
+		C9C63E9ED37046A0A176C3E3 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "rc/demo_target.h";
+			sourceTree = "<group>";
+		};
+		2FBCB695C49241969320B913 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "rc/demo_target.m";
+			sourceTree = "<group>";
+		};
+		26650887AB94468894577CAE = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "rc/rc_compat.h";
+			sourceTree = "<group>";
+		};
+		E2FC5E38D0E944C2B2875161 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "rc/rc_compat.m";
+			sourceTree = "<group>";
+		};
+		B9CBB4B9FBC24B4EB24AE03E = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "rc/bulk_session_lease.h";
+			sourceTree = "<group>";
+		};
+		59D67E8B32BF43F586BCAD32 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "rc/bulk_session_lease.m";
+			sourceTree = "<group>";
+		};
+		B9A6F856B7FD491E8FC59994 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "rc/remotecall.h";
+			sourceTree = "<group>";
+		};
+		14D5B3E71A424DC293B90201 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "rc/remotecall.m";
+			sourceTree = "<group>";
+		};
+		9A0F9E85A64543A794FC5C2E = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "rc/remotecall/layout.h";
+			sourceTree = "<group>";
+		};
+		9E716160096048E29F9030B4 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "rc/remotecall/duo_milestone.h";
+			sourceTree = "<group>";
+		};
+		F3C2230261F94C4AAABBE2C5 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "rc/remotecall/duo_milestone.m";
+			sourceTree = "<group>";
+		};
+		837F3F1BE0F84438938ADB97 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "rc/remotecall/duo_worker_io.h";
+			sourceTree = "<group>";
+		};
+		8F57EC15877D4104BA7ADFC6 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "rc/remotecall/duo_worker_io.m";
+			sourceTree = "<group>";
+		};
+
+		5C1F4D01C411407EA7AED7A0 = {
+			isa = "PBXBuildFile";
+			fileRef = "2FBCB695C49241969320B913";
+		};
+		35917041A9DE43B184F410E6 = {
+			isa = "PBXBuildFile";
+			fileRef = "E2FC5E38D0E944C2B2875161";
+		};
+		0677A466040A4A2082262F1E = {
+			isa = "PBXBuildFile";
+			fileRef = "59D67E8B32BF43F586BCAD32";
+		};
+		8AA988650274488B953AB0A6 = {
+			isa = "PBXBuildFile";
+			fileRef = "14D5B3E71A424DC293B90201";
+		};
+		4E018290CB264849AEADF7CA = {
+			isa = "PBXBuildFile";
+			fileRef = "F3C2230261F94C4AAABBE2C5";
+		};
+		C3E34E7F32AE46D688543D4F = {
+			isa = "PBXBuildFile";
+			fileRef = "8F57EC15877D4104BA7ADFC6";
+		};
+		BC82068A6CA04D6797ABD88A = {
+			isa = "PBXGroup";
+			children = (
+				"C9C63E9ED37046A0A176C3E3",
+				"2FBCB695C49241969320B913",
+				"26650887AB94468894577CAE",
+				"E2FC5E38D0E944C2B2875161",
+				"B9CBB4B9FBC24B4EB24AE03E",
+				"59D67E8B32BF43F586BCAD32",
+				"B9A6F856B7FD491E8FC59994",
+				"14D5B3E71A424DC293B90201",
+				"9A0F9E85A64543A794FC5C2E",
+				"9E716160096048E29F9030B4",
+				"F3C2230261F94C4AAABBE2C5",
+				"837F3F1BE0F84438938ADB97",
+				"8F57EC15877D4104BA7ADFC6",
+			);
+			path = "rc";
+			sourceTree = "<group>";
 		};
 	};
 	rootObject = "8C71980D2ABF0E82003C6658";
