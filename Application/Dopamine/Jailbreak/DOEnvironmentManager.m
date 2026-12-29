@@ -795,7 +795,10 @@ extern char **environ;
 
 - (BOOL)isPPLBypassRequired
 {
-    return [self isArm64e];
+    // A20 Pro can report arm64e=0 through hw.cpusubtype in userspace even
+    // though SPTM/TXM is present. Treat SPTM itself as requiring a bypass so
+    // such devices are never misreported as full-jailbreak supported.
+    return [self isArm64e] || [self isSPTM];
 }
 
 - (BOOL)isSupported
