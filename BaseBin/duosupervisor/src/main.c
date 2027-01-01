@@ -124,6 +124,7 @@ int main(int argc, char **argv)
     cfg.callback_path = kDefaultCallback;
     const char *token_file = NULL;
     const char *extensions_file = NULL;
+    int app_selfcheck = 0;
     const char *proof_path = kDefaultProof;
     int no_token = 0, no_proof = 0, allow_nonroot = 0, foreground = 0;
     uint8_t token[JBSUP_TOKEN_BYTES];
@@ -150,6 +151,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--callback-file") && i + 1 < argc) cfg.callback_path = argv[++i];
         else if (!strcmp(a, "--token-file") && i + 1 < argc) token_file = argv[++i];
         else if (!strcmp(a, "--extensions-file") && i + 1 < argc) extensions_file = argv[++i];
+        else if (!strcmp(a, "--app-selfcheck")) app_selfcheck = 1;
         else if (!strcmp(a, "--pid-file") && i + 1 < argc) cfg.pid_file = argv[++i];
         else if (!strcmp(a, "--log") && i + 1 < argc) cfg.log_path = argv[++i];
         else if (!strcmp(a, "--allow-uids") && i + 1 < argc) cfg.allow_uids = argv[++i];
@@ -178,6 +180,15 @@ int main(int argc, char **argv)
     log_init(cfg.log_path, foreground);
     log_line("duosupervisor %u starting: uid=%d euid=%d ppid=%d", JBSUP_VERSION, (int)getuid(), (int)geteuid(),
              (int)getppid());
+
+    /* 0b. launched normally as its own app (never from launchd): this exec is
+     * what validates the code signature and caches the cs_blob on the vnode, so
+     * launchd's later exec needs no amfid round trip inside a session (K3). */
+    if (app_selfcheck) {
+        fprintf(stderr, "duosupervisor selfcheck: uid=%d euid=%d gid=%d ppid=%d\n",
+                getuid(), geteuid(), getgid(), getppid());
+        return 0;
+    }
 
     /* 1. uid check: the flow depends on it; refuse to serve otherwise */
     if (!root) {
