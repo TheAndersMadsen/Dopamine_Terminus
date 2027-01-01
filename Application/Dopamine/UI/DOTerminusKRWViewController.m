@@ -962,6 +962,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 - (void)stopKRWSilent
 {
     if (!self.krwIsReadyFn || !self.krwDeinitFn) return;
+    // A running race ends within milliseconds of the flag; the join happens on the serial queue.
+    krw_duo_cred_race_request_stop();
     dispatch_async(self.workerQueue, ^{
         krw_duo_cred_race_stop();
         if (self.krwIsReadyFn() && self.krwDeinitFn()) {
@@ -976,6 +978,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 - (void)onDidEnterBackground
 {
     if (!self.krwIsReadyFn || !self.krwDeinitFn) return;
+    krw_duo_cred_race_request_stop();
     UIApplication *app = [UIApplication sharedApplication];
     __block UIBackgroundTaskIdentifier task = [app beginBackgroundTaskWithExpirationHandler:^{
         // Expiration handler runs on main queue; nothing else to do, serial queue already deiniting
@@ -1006,6 +1009,7 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
 
 - (void)onWillTerminate
 {
+    krw_duo_cred_race_request_stop();
     krw_duo_cred_race_stop();
     if (self.krwIsReadyFn && self.krwDeinitFn && self.krwIsReadyFn()) {
         // Best-effort synchronous restore before exit
