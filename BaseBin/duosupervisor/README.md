@@ -57,6 +57,23 @@ zsign -q -f -k dev.p12 -p "$PW" -m dev.mobileprovision -e empty.plist duosupervi
 CMS path in AMFI (amfid validates it; Developer Mode must be on) and is still
 "untrusted" for the exec hook, so nothing else in the flow changes.
 
+## Re-signing the bootstrap payload
+
+`tools/duo-resign-payload.py <stock.tar> <outdir>` (stdlib Python, 1 s on
+m1box) turns `procursus-duo-rootless-1900.tar` into
+`procursus-duo-rootless-1900-adhoc.tar`: every one of the 119 Mach-Os gets a
+new ad-hoc signature (v0x20400, SHA-256, 4 KiB pages, same identifier, same
+code limit, file size unchanged) with **no entitlements, no requirements and
+no DER blob**, and the tool writes `payload-files.sha256` (per-file, the
+format the supervisor verifies) and `SHA256SUMS` (archive + list). It prints
+the two `devicectl` lines that copy them into the Dopamine app's Documents.
+Neither `ldid` nor `zsign` is installed on the build box, which is why the
+signer is a script; `ldid -S` (no `-e`) produces the same kind of signature.
+
+This does not make `dpkg`/`apt` work (depth 2 is still denied, and library
+validation between ad-hoc dylibs is untested on the Duo, B9 §6.2(3)); it only
+removes the reason AMFI has to reject the binaries outright.
+
 ## Running
 
 launchd starts it; nobody runs it by hand on the device. The app passes:
