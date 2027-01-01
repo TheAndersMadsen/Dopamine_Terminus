@@ -111,7 +111,8 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
         const char *leaf = strrchr(name, '/');
         leaf = leaf ? leaf + 1 : name;
         if (strcmp(leaf, "libsystem_containermanager.dylib") != 0 && strcmp(leaf, "libSystem.B.dylib") != 0 &&
-            strcmp(leaf, "libxpc.dylib") != 0) continue;
+            strcmp(leaf, "libxpc.dylib") != 0 && strcmp(leaf, "libsystem_sandbox.dylib") != 0 &&
+            strcmp(leaf, "libsystem_secinit.dylib") != 0) continue;
         const void *base = _dyld_get_image_header(index);
         size_t length = 0x60000;   // covers the whole __TEXT of these small libraries
         NSString *out = [documents stringByAppendingPathComponent:[NSString stringWithFormat:@"dump-%s.bin", leaf]];
@@ -136,6 +137,32 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
         logger([NSString stringWithFormat:@"symbols %s: %lu function boundaries", leaf, (unsigned long)[map componentsSeparatedByString:@"\n"].count - 1]);
     }
     logger([NSString stringWithFormat:@"container-init dump: %d libraries", found]);
+
+    // The containerize/skip decision is computed by a call out of
+    // libsystem_containermanager (its 0x20b74 bl). Resolve the callees by name
+    // against THIS boot's cache base: the offsets are stable for a given build.
+    NSMutableString *images = [NSMutableString string];
+    const void *cmBase = NULL;
+    for (uint32_t index = 0; index < _dyld_image_count(); ++index) {
+        const char *name = _dyld_get_image_name(index);
+        const void *hdr = _dyld_get_image_header(index);
+        [images appendFormat:@"%p %s\n", hdr, name ? name : "?"];
+        if (name && strstr(name, "libsystem_containermanager")) cmBase = hdr;
+    }
+    NSString *imagesOut = [documents stringByAppendingPathComponent:@"dump-images.txt"];
+    [NSFileManager.defaultManager createFileAtPath:imagesOut contents:[images dataUsingEncoding:NSUTF8StringEncoding] attributes:nil];
+    if (cmBase) {
+        const uint32_t offsets[] = {0x12e6950, 0x12e6e20, 0x12e72d0, 0x12e72e0};
+        for (unsigned i = 0; i < 4; ++i) {
+            Dl_info info = {0};
+            const void *address = (const void *)((uintptr_t)cmBase + offsets[i]);
+            if (dladdr(address, &info)) {
+                logger([NSString stringWithFormat:@"callee +0x%x = %s (%s + 0x%zx)", offsets[i],
+                        info.dli_sname ?: "?", info.dli_fname ?: "?",
+                        info.dli_fbase ? (size_t)address - (size_t)info.dli_fbase : 0]);
+            }
+        }
+    }
 }
 
 static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, NSError **error) {
