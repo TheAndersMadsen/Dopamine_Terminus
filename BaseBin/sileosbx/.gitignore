@@ -1,0 +1,3 @@
+# build product of ./Makefile (CI hands it to tools/sileo_prep.py)
+libsileosbx.dylib
+__pycache__/

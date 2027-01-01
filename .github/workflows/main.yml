@@ -100,6 +100,18 @@ jobs:
           export THEOS="${BASEDIR}/theos"
           gmake -j$(sysctl -n hw.logicalcpu) NIGHTLY=1
 
+      # The second app of the sidestep path: Sileo (Procursus rootless deb) with
+      # liblzma/libzstd/libiosexec and libsileosbx.dylib in Frameworks/, the
+      # rpath and the load command patched in, ad-hoc signed. The Mac re-signs
+      # it with the one Apple Development identity (BaseBin/sileosbx/README.md).
+      # libsileosbx.dylib was built by the BaseBin step above (make -C BaseBin/sileosbx).
+      - name: Prepare Sileo (sidestep)
+        run: |
+          set -x
+          export BASEDIR="$(pwd)"
+          python3 BaseBin/sileosbx/tools/sileo_prep.py --out "$BASEDIR/build/sidestep" --ipa
+          cat "$BASEDIR/build/sidestep/prep-report.txt"
+
       - name: Upload Artifact
         id: dopamine-latest-upload
         uses: actions/upload-artifact@main
@@ -107,3 +119,7 @@ jobs:
           name: Dopamine
           path: |
             ${{ github.workspace }}/Application/Dopamine.ipa
+            ${{ github.workspace }}/build/sidestep/Sileo-sidestep.ipa
+            ${{ github.workspace }}/build/sidestep/Sileo.entitlements.plist
+            ${{ github.workspace }}/build/sidestep/README-sign.md
+            ${{ github.workspace }}/build/sidestep/prep-report.txt

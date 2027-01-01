@@ -1,0 +1,15 @@
+# libsileosbx — host checks (Linux/macOS), no theos or SDK needed.
+#   make -f Makefile.host          -> syntax check of the source
+# The iOS build is ./Makefile (clang + Xcode SDK, ad-hoc, no entitlements).
+# The source needs nothing iOS-specific: the one private function it uses,
+# sandbox_extension_consume, is looked up with dlsym at run time.
+CC     ?= cc
+CFLAGS ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Isrc
+
+all: check
+
+check:
+	$(CC) $(CFLAGS) -fsyntax-only src/libsileosbx.c
+	@echo "libsileosbx: syntax ok"
+
+.PHONY: all check

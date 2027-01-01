@@ -479,7 +479,17 @@ int jbs_tar_extract(const char *tar_path, const char *prefix, const uint8_t expe
             break;
         }
         mode &= 07777u;
-        if (mode & 06000u) { rc = fail(err, errsz, JBSUP_E_REFUSED, "setuid/setgid member refused: %s", rel, NULL); break; }
+        if (mode & 06000u) {
+            if (sink->flags & JBS_TAR_STRIP_PRIV_BITS) {
+                /* extracted by an unprivileged user: the bits could not be
+                 * kept, and nothing in this tree is ever run setuid */
+                mode &= ~06000u;
+                stats->stripped++;
+            } else {
+                rc = fail(err, errsz, JBSUP_E_REFUSED, "setuid/setgid member refused: %s", rel, NULL);
+                break;
+            }
+        }
         if ((mode & 01000u) && type != '5') mode &= ~01000u;
         stats->members++;
 
@@ -513,9 +523,22 @@ int jbs_tar_extract(const char *tar_path, const char *prefix, const uint8_t expe
             if (rc) rc = fail(err, errsz, rc, "verification failed for %s", rel, NULL);
         } else if (type == '2') {
             if (round_block(size) && s_skip(s, round_block(size))) { rc = fail(err, errsz, JBSUP_E_IO, "short read", NULL, NULL); break; }
-            if (!safe_target(rel, link)) { rc = fail(err, errsz, JBSUP_E_REFUSED, "symlink target refused: %s -> %s", rel, link); break; }
+            const char *target = link;
+            char rerooted[JBSUP_PATH_MAX];
+            if (!safe_target(rel, link) && (sink->flags & JBS_TAR_REWRITE_ABSOLUTE) && link[0] == '/') {
+                /* Dopamine's fix for bootstraps that still point outside the
+                 * prefix: re-root the target, e.g. /var/db/x -> /var/jb/var/db/x.
+                 * The result goes through the same check; anything with ".."
+                 * or an over-long path is still refused. */
+                int n = snprintf(rerooted, sizeof(rerooted), "/var/jb%s", link);
+                if (n > 0 && (size_t)n < sizeof(rerooted) && safe_target(rel, rerooted)) {
+                    target = rerooted;
+                    stats->rewritten++;
+                }
+            }
+            if (!safe_target(rel, target)) { rc = fail(err, errsz, JBSUP_E_REFUSED, "symlink target refused: %s -> %s", rel, link); break; }
             stats->symlinks++;
-            rc = sink->symlink(sink->ctx, rel, link, uid, gid);
+            rc = sink->symlink(sink->ctx, rel, target, uid, gid);
             if (rc) rc = fail(err, errsz, rc, "symlink failed for %s", rel, NULL);
         } else if (type == '1') {
             rc = fail(err, errsz, JBSUP_E_REFUSED, "hardlink member refused: %s", rel, NULL);

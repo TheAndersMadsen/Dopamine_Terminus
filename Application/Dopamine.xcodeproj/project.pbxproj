@@ -5056,6 +5056,10 @@
 				"4E018290CB264849AEADF7CA",
 				"C3E34E7F32AE46D688543D4F",
 				"7D1A2B3C4D5E6F708192A3B6",
+				"7D1A2B3C4D5E6F708192A3C6",
+				"7D1A2B3C4D5E6F708192A3C7",
+				"7D1A2B3C4D5E6F708192A3C8",
+				"7D1A2B3C4D5E6F708192A3C9",
 				"6203C237080A29D6E805AD51",
 			);
 			runOnlyForDeploymentPostprocessing = "0";
@@ -6951,6 +6955,39 @@
 			lastKnownFileType = "compiled.mach-o.executable";
 			sourceTree = "<group>";
 		};
+		7D1A2B3C4D5E6F708192A3C0 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "supervisor/DODuoSidestepFlow.h";
+			sourceTree = "<group>";
+		};
+		7D1A2B3C4D5E6F708192A3C1 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "supervisor/DODuoSidestepFlow.m";
+			sourceTree = "<group>";
+		};
+		7D1A2B3C4D5E6F708192A3C2 = {
+			path = "../../../BaseBin/duosupervisor/src/tarx.c";
+			isa = "PBXFileReference";
+			name = "tarx.c";
+			lastKnownFileType = "sourcecode.c.c";
+			sourceTree = "<group>";
+		};
+		7D1A2B3C4D5E6F708192A3C3 = {
+			path = "../../../BaseBin/duosupervisor/src/sha256.c";
+			isa = "PBXFileReference";
+			name = "sha256.c";
+			lastKnownFileType = "sourcecode.c.c";
+			sourceTree = "<group>";
+		};
+		7D1A2B3C4D5E6F708192A3C4 = {
+			path = "../../../BaseBin/duosupervisor/src/protocol.c";
+			isa = "PBXFileReference";
+			name = "protocol.c";
+			lastKnownFileType = "sourcecode.c.c";
+			sourceTree = "<group>";
+		};
 
 		5C1F4D01C411407EA7AED7A0 = {
 			isa = "PBXBuildFile";
@@ -6980,6 +7017,22 @@
 			isa = "PBXBuildFile";
 			fileRef = "7D1A2B3C4D5E6F708192A3B7";
 		};
+		7D1A2B3C4D5E6F708192A3C6 = {
+			isa = "PBXBuildFile";
+			fileRef = "7D1A2B3C4D5E6F708192A3C1";
+		};
+		7D1A2B3C4D5E6F708192A3C7 = {
+			isa = "PBXBuildFile";
+			fileRef = "7D1A2B3C4D5E6F708192A3C2";
+		};
+		7D1A2B3C4D5E6F708192A3C8 = {
+			isa = "PBXBuildFile";
+			fileRef = "7D1A2B3C4D5E6F708192A3C3";
+		};
+		7D1A2B3C4D5E6F708192A3C9 = {
+			isa = "PBXBuildFile";
+			fileRef = "7D1A2B3C4D5E6F708192A3C4";
+		};
 		C3E34E7F32AE46D688543D4F = {
 			isa = "PBXBuildFile";
 			fileRef = "8F57EC15877D4104BA7ADFC6";
@@ -7002,8 +7055,22 @@
 				"8F57EC15877D4104BA7ADFC6",
 				"7D1A2B3C4D5E6F708192A3B4",
 				"7D1A2B3C4D5E6F708192A3B5",
+				"7D1A2B3C4D5E6F708192A3C0",
+				"7D1A2B3C4D5E6F708192A3C1",
+				"7D1A2B3C4D5E6F708192A3D0",
 			);
 			path = "rc";
+			sourceTree = "<group>";
+		};
+		7D1A2B3C4D5E6F708192A3D0 = {
+			isa = "PBXGroup";
+			children = (
+				"7D1A2B3C4D5E6F708192A3C2",
+				"7D1A2B3C4D5E6F708192A3C3",
+				"7D1A2B3C4D5E6F708192A3C4",
+			);
+			name = "sidestep-tarx";
+			path = "../../../BaseBin/duosupervisor/src";
 			sourceTree = "<group>";
 		};
 		1BE918CAB59243ACB185B296 = {

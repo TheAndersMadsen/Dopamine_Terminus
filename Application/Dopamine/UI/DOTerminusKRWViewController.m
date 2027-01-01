@@ -9,6 +9,7 @@
 #import "../Exploits/terminus/rc/remotecall/duo_milestone.h"
 #import "../Exploits/terminus/rc/remotecall/duo_worker_io.h"
 #import "../Exploits/terminus/rc/supervisor/DODuoJailbreakFlow.h"
+#import "../Exploits/terminus/rc/supervisor/DODuoSidestepFlow.h"
 
 #import <dlfcn.h>
 #import <mach-o/loader.h>
@@ -57,6 +58,15 @@ enum {
     DODuoJailbreakFullFlow = 1,
     DODuoJailbreakStatus = 2,
     DODuoJailbreakExecTest = 3,
+};
+
+// "Sidestep (Duo, no root child)" section: DODuoSidestepFlow. Headless:
+// -duo-sidestep-autorun (full flow; -duo-sidestep-force re-unpacks) and
+// -duo-sidestep-dryrun-autorun (validator only).
+enum {
+    DODuoSidestepDryRun = 0,
+    DODuoSidestepFullFlow = 1,
+    DODuoSidestepStatus = 2,
 };
 
 static NSError *DOTerminusLaunchdError(NSInteger code, NSString *message) {
@@ -377,6 +387,10 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 @property (nonatomic, strong) UIButton *duoJailbreakRunButton;
 @property (nonatomic, strong) UIButton *duoJailbreakStatusButton;
 @property (nonatomic, strong) UIButton *duoJailbreakExecButton;
+@property (nonatomic, strong) UIButton *duoSidestepDryButton;
+@property (nonatomic, strong) UIButton *duoSidestepRunButton;
+@property (nonatomic, strong) UIButton *duoSidestepStatusButton;
+@property (nonatomic, strong, nullable) DODuoSidestepFlow *sidestepFlow;
 @property (nonatomic, strong) UITextView *logView;
 
 @property (nonatomic) dispatch_queue_t workerQueue;
@@ -412,6 +426,8 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-dryrun-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-sidestep-dryrun-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-sidestep-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-dump-container-init"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
@@ -757,6 +773,55 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     self.duoJailbreakStatusButton = duoJBStatusButton;
     [stack addArrangedSubview:duoJBStatusButton];
 
+    UILabel *sidestepNote = [self makeValueLabelWithFont:[UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular] color:[UIColor secondaryLabelColor]];
+    sidestepNote.numberOfLines = 0;
+    sidestepNote.text = @"Sidestep (Duo, no root child). Order: Start KRW, one launchd session (mkdir /private/var/jb, chown to mobile, "
+                         "issue the read-write token for /), then everything in this app as mobile: bootstrap in-process, rootless links, "
+                         "apt sources, the Sileo token file. Sileo is a dev-signed app installed from the Mac; libsileosbx consumes the tokens there. "
+                         "Sileo -> dpkg/apt stays EPERM (kernel rule on 27.2.1).";
+    [stack addArrangedSubview:sidestepNote];
+
+    UILabel *sidestepTable = [self makeValueLabelWithFont:[UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular] color:[UIColor secondaryLabelColor]];
+    sidestepTable.numberOfLines = 0;
+    sidestepTable.text = [DODuoSidestepFlow whatThisDoesText];
+    [stack addArrangedSubview:sidestepTable];
+
+    UIButton *sidestepDryButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [sidestepDryButton setTitle:@"Sidestep: dry-run validator (no launchd)" forState:UIControlStateNormal];
+    [sidestepDryButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [sidestepDryButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    sidestepDryButton.backgroundColor = [UIColor systemGrayColor];
+    sidestepDryButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    sidestepDryButton.layer.cornerRadius = 10;
+    [sidestepDryButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [sidestepDryButton addTarget:self action:@selector(duoSidestepDryTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.duoSidestepDryButton = sidestepDryButton;
+    [stack addArrangedSubview:sidestepDryButton];
+
+    UIButton *sidestepRunButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [sidestepRunButton setTitle:@"Sidestep: run (launchd mkdir+token → in-app bootstrap → Sileo tokens)" forState:UIControlStateNormal];
+    [sidestepRunButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [sidestepRunButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    sidestepRunButton.backgroundColor = [UIColor systemRedColor];
+    sidestepRunButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    sidestepRunButton.layer.cornerRadius = 10;
+    [sidestepRunButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [sidestepRunButton addTarget:self action:@selector(duoSidestepRunTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.duoSidestepRunButton = sidestepRunButton;
+    [stack addArrangedSubview:sidestepRunButton];
+
+    UIButton *sidestepStatusButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [sidestepStatusButton setTitle:@"Sidestep: status (last report, live layout)" forState:UIControlStateNormal];
+    [sidestepStatusButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [sidestepStatusButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    sidestepStatusButton.backgroundColor = [UIColor systemBrownColor];
+    sidestepStatusButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    sidestepStatusButton.layer.cornerRadius = 10;
+    [sidestepStatusButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [sidestepStatusButton addTarget:self action:@selector(duoSidestepStatusTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.duoSidestepStatusButton = sidestepStatusButton;
+    [stack addArrangedSubview:sidestepStatusButton];
+
     UIButton *snowButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [snowButton setTitle:@"Snow (SpringBoard)" forState:UIControlStateNormal];
     [snowButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
@@ -808,6 +873,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     self.duoJailbreakStatusButton.enabled = !busy;
     self.duoJailbreakExecButton.enabled = self.rcPIDButton.enabled;
     self.duoJailbreakRunButton.enabled = self.rcPIDButton.enabled;
+    self.duoSidestepDryButton.enabled = !busy;
+    self.duoSidestepStatusButton.enabled = !busy;
+    self.duoSidestepRunButton.enabled = self.rcPIDButton.enabled;
 }
 
 - (void)appendLog:(NSString *)line
@@ -956,8 +1024,13 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     BOOL duoJailbreak = NO;
                     if ([arguments containsObject:@"-duo-jb-dryrun-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakDryRun; }
                     else if ([arguments containsObject:@"-duo-jb-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakFullFlow; }
+                    BOOL duoSidestep = NO;
+                    NSInteger sidestepMode = DODuoSidestepFullFlow;
+                    if ([arguments containsObject:@"-duo-sidestep-dryrun-autorun"]) { duoSidestep = YES; sidestepMode = DODuoSidestepDryRun; }
+                    else if ([arguments containsObject:@"-duo-sidestep-autorun"]) { duoSidestep = YES; sidestepMode = DODuoSidestepFullFlow; }
                     if (launchd) name = [@"launchd " stringByAppendingString:[self launchdModeName:mode]];
                     if (duoJailbreak) name = [NSString stringWithFormat:@"Duo jailbreak %@", [self duoJailbreakModeName:mode]];
+                    if (duoSidestep) name = [NSString stringWithFormat:@"Duo sidestep %@", [self duoSidestepModeName:sidestepMode]];
                     [self appendLog:[NSString stringWithFormat:@"[autorun] KRW ready; running RemoteCall %@", name]];
                     void (^finish)(BOOL) = ^(BOOL rcOK) {
                         [self stopKRWWithCompletion:^{
@@ -968,7 +1041,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                             });
                         }];
                     };
-                    if (duoJailbreak) {
+                    if (duoSidestep) {
+                        [self runDuoSidestepFlow:sidestepMode completion:finish];
+                    } else if (duoJailbreak) {
                         [self runDuoJailbreakFlow:mode completion:finish];
                     } else if (launchd) {
                         [self runLaunchdOperation:mode completion:finish];
@@ -1219,6 +1294,97 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                           error.localizedDescription ?: @""]];
         if (!passed) {
             NSString *why = [DODuoJailbreakFlow explanationForError:error];
+            if (why) [self appendLog:why];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.operationInFlight = NO;
+            [self updateButtonsForBusy:NO ready:[self krwIsReadyFn] && [self krwIsReadyFn]()];
+            if (completion) completion(passed);
+        });
+    });
+}
+
+#pragma mark - Sidestep (Duo, no root child)
+
+- (NSString *)duoSidestepModeName:(NSInteger)mode
+{
+    switch (mode) {
+    case DODuoSidestepDryRun: return @"dry-run validator";
+    case DODuoSidestepFullFlow: return @"full flow";
+    case DODuoSidestepStatus: return @"status";
+    default: return @"unknown";
+    }
+}
+
+- (void)duoSidestepDryTapped
+{
+    [self runDuoSidestepFlow:DODuoSidestepDryRun completion:nil];
+}
+
+- (void)duoSidestepRunTapped
+{
+    [self runDuoSidestepFlow:DODuoSidestepFullFlow completion:nil];
+}
+
+- (void)duoSidestepStatusTapped
+{
+    [self runDuoSidestepFlow:DODuoSidestepStatus completion:nil];
+}
+
+- (void)runDuoSidestepFlow:(NSInteger)mode completion:(void (^)(BOOL passed))completion
+{
+    if (self.operationInFlight) return;
+    self.operationInFlight = YES;
+    [self updateButtonsForBusy:YES ready:[self krwIsReadyFn] && [self krwIsReadyFn]()];
+    NSString *name = [self duoSidestepModeName:mode];
+    [self appendLog:[NSString stringWithFormat:@"=== Duo sidestep (%@) ===", name]];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.workerQueue, ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        NSError *error = nil;
+        // one flow object for the whole process: after a run it still holds
+        // the consumed token, so the status view can read the live layout
+        DODuoSidestepFlow *flow = self.sidestepFlow;
+        if (!flow) {
+            flow = [[DODuoSidestepFlow alloc] init];
+            flow.logger = ^(NSString *line) {
+                [self appendLog:line];
+            };
+            self.sidestepFlow = flow;
+        }
+        BOOL krwReady = [self krwIsReadyFn] && [self krwIsReadyFn]();
+        NSArray<NSString *> *arguments = [NSProcessInfo processInfo].arguments;
+        BOOL passed = NO;
+        switch (mode) {
+        case DODuoSidestepDryRun: {
+            __block BOOL failing = NO;
+            [self appendDuoRows:[flow dryRunValidatorWithKRWReady:krwReady force:[arguments containsObject:@"-duo-sidestep-force"]]
+                        failing:&failing];
+            passed = !failing;
+            break;
+        }
+        case DODuoSidestepFullFlow:
+            passed = [flow runFullFlowWithForce:[arguments containsObject:@"-duo-sidestep-force"] error:&error];
+            break;
+        case DODuoSidestepStatus: {
+            NSDictionary *report = [flow statusReport];
+            [self appendLog:[NSString stringWithFormat:@"last report: %@\n%@", report[@"reportPath"] ?: @"", report[@"report"] ?: @""]];
+            if ([report[@"tokenConsumed"] boolValue]) {
+                [self appendLog:[NSString stringWithFormat:@"live: strapped=%@ tokens=%@ link=%@ container=%@ bundle=%@",
+                                  report[@"strapped"], report[@"sileoTokensPresent"], report[@"sileoLink"],
+                                  report[@"sileoContainer"], report[@"sileoBundle"]]];
+            }
+            passed = [report[@"report"] length] > 0;
+            break;
+        }
+        default:
+            break;
+        }
+        [self appendLog:[NSString stringWithFormat:@"Duo sidestep (%@): %@ %@", name, passed ? @"PASS" : @"FAIL",
+                          error.localizedDescription ?: @""]];
+        if (!passed) {
+            NSString *why = [DODuoSidestepFlow explanationForError:error];
             if (why) [self appendLog:why];
         }
         dispatch_async(dispatch_get_main_queue(), ^{

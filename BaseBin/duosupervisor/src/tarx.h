@@ -25,9 +25,19 @@ typedef struct {
     unsigned dirs;
     unsigned symlinks;
     unsigned skipped;   /* prefix container members ("./.", "./var") */
+    unsigned stripped;  /* setuid/setgid bits cleared (JBS_TAR_STRIP_PRIV_BITS) */
+    unsigned rewritten; /* absolute symlink targets re-rooted (JBS_TAR_REWRITE_ABSOLUTE) */
     uint64_t bytes;     /* regular-file payload bytes */
     uint8_t archive_sha256[32];
 } jbs_tar_stats;
+
+/* Optional sink behaviour. Zero is the supervisor's strict default: the
+ * stock Procursus bootstrap (1900) carries three setuid binaries and one
+ * absolute symlink to /var/db/timezone/localtime, both of which the strict
+ * mode refuses. The sidestep extracts as mobile, where setuid bits are
+ * meaningless anyway, and re-roots absolute targets under /var/jb. */
+#define JBS_TAR_STRIP_PRIV_BITS   0x01u /* clear setuid/setgid instead of refusing */
+#define JBS_TAR_REWRITE_ABSOLUTE  0x02u /* "/var/db/x" becomes "/var/jb/var/db/x" */
 
 /* All callbacks return 0 on success, or a negative JBSUP_E_* code to abort.
  * relpath is relative to the archive prefix (e.g. "usr/bin/dpkg"), never
@@ -41,6 +51,7 @@ typedef struct jbs_tar_sink {
     int (*file_end)(void *ctx, const char *relpath, uint64_t size, const uint8_t sha256[32]);
     int (*symlink)(void *ctx, const char *relpath, const char *target, uint32_t uid, uint32_t gid);
     void *ctx;
+    uint32_t flags; /* JBS_TAR_*; zero for the strict defaults */
 } jbs_tar_sink;
 
 /* Parses "hex  /abs/path" lines. `strip_prefix` is removed from each path

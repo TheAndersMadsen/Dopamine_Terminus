@@ -12,12 +12,13 @@ all: basebin.tar
 # duosupervisor is NOT copied into .build: it is a resource of the app bundle
 # for the SPTM-free Duo flow (Application/Dopamine.xcodeproj references
 # duosupervisor/duosupervisor directly) and must stay out of basebin.tar and
-# the basebin trustcache.
-# The target is PHONY on purpose: a rule named like the directory that holds
+# the basebin trustcache. sileosbx (libsileosbx.dylib) is not a basebin
+# component either: it is loaded into Sileo by tools/sileo_prep.py.
+# The targets are PHONY on purpose: a rule named like the directory that holds
 # it and without prerequisites is "up to date" for as long as the directory
 # exists, so make never runs its recipe (CI run 53147463590 built every other
 # subproject and skipped this one).
-subprojects: ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks dopamine duosupervisor
+subprojects: ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks dopamine duosupervisor sileosbx
 
 ChOma: .build .include
 	@$(MAKE) -C ChOma TARGET=ios DISABLE_SIGNING=1 DISABLE_TESTS=1 DYLIB_LDFLAGS="-install_name @loader_path/libchoma.dylib"
@@ -87,6 +88,8 @@ dopamine: .build .include libjailbreak XPF ChOma
 	@cp dopamine/dopamine .build
 duosupervisor:
 	$(MAKE) -C duosupervisor
+sileosbx:
+	$(MAKE) -C sileosbx
 
 .build:
 	rm -rf .build
@@ -134,9 +137,10 @@ clean:
 	@$(MAKE) -C dopamine $@
 	@$(MAKE) -C hookd $@
 	@$(MAKE) -C duosupervisor $@
+	@$(MAKE) -C sileosbx $@
 	@rm -rf .build
 	@rm -rf .include
 	@rm -rf basebin.tar
 	@rm -rf basebin.tc
 
-.PHONY: clean .build .include ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks basebin.tc dyldhook basebin.tar duosupervisor
+.PHONY: clean .build .include ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks basebin.tc dyldhook basebin.tar duosupervisor sileosbx
