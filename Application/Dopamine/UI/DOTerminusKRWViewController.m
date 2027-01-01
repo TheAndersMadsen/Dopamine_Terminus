@@ -151,7 +151,7 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
             unsigned long long size = [[fmCopy attributesOfItemAtPath:destination error:nil][NSFileSize] unsignedLongLongValue];
             logger([NSString stringWithFormat:@"copied %@ (%llu bytes)", source, size]);
         } else {
-            logger([NSString stringWithFormat:@"copy %@ failed: %@", source, copyError.localizedDescription ?: @"?"]];
+            logger([NSString stringWithFormat:@"copy %@ failed: %@", source, copyError.localizedDescription ?: @"?"]);
         }
     }
 
