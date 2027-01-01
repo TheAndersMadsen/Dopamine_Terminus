@@ -51,9 +51,23 @@ static NSError *DOTerminusLaunchdError(NSInteger code, NSString *message) {
 
 // One launchd action, run on the caller's queue. Returns YES only when the
 // action and its own verification passed.
+static NSString *const DOTerminusLaunchdPolicyPrefix = @"-launchd-thread-policy=";
+
 static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, NSError **error) {
     RCDuoLaunchdOptions options;
     memset(&options, 0, sizeof(options));
+    // -launchd-thread-policy=stable|main|active-worker (default stable).
+    for (NSString *argument in NSProcessInfo.processInfo.arguments) {
+        if (![argument hasPrefix:DOTerminusLaunchdPolicyPrefix]) continue;
+        NSString *name = [argument substringFromIndex:DOTerminusLaunchdPolicyPrefix.length];
+        RCDuoLaunchdThreadPolicy policy;
+        if (krw_duo_launchd_thread_policy_named(name, &policy)) {
+            options.threadPolicy = policy;
+        } else {
+            logger([NSString stringWithFormat:
+                @"launchd: unknown thread policy '%@' (stable, main, active-worker); using stable", name]);
+        }
+    }
     if (mode == DOTerminusLaunchdDryRun) {
         options.dryRun = YES;
         return krw_duo_launchd_session(NULL, 0, &options, logger, error);
