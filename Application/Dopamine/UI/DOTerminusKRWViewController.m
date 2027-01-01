@@ -1050,6 +1050,10 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
         [flow disconnect];
         [self appendLog:[NSString stringWithFormat:@"Duo jailbreak (%@): %@ %@", name, passed ? @"PASS" : @"FAIL",
                           error.localizedDescription ?: @""]];
+        if (!passed) {
+            NSString *why = [DODuoJailbreakFlow explanationForError:error];
+            if (why) [self appendLog:why];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             self.operationInFlight = NO;
             [self updateButtonsForBusy:NO ready:[self krwIsReadyFn] && [self krwIsReadyFn]()];

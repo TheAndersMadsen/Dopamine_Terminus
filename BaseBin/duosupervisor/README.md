@@ -31,10 +31,17 @@ make -f Makefile.host   # Linux/macOS: .host/duosupervisor + .host/test_supervis
 make -f Makefile.host test
 ```
 
+`make -C BaseBin` (what the app's build and CI run) builds it as well, as a
+`.PHONY` subproject: the rule is named like its directory, and without
+`.PHONY` make took the directory for an up-to-date target and silently skipped
+the recipe, so the app shipped without its supervisor.
+
 The host tests (all passing on m1box) cover the wire protocol, the tar reader
 and staging, the two-phase exec, the file-operation policy and the socket
-server end to end. They cannot show the kernel side (the `p_ppid` rewrite,
-AMFI, the Sandbox hook); that needs the device.
+server end to end, including the DIRECT route with a working directory and
+captured output. `make -f Makefile.host test` rebuilds the server binary it
+runs. The tests cannot show the kernel side (the `p_ppid` rewrite, AMFI, the
+Sandbox hook); that needs the device.
 
 ### Signing
 
@@ -142,10 +149,25 @@ fail with `EPERM` ("only launchd is allowed to spawn untrusted binaries").
 
 ## Limits (what works now)
 
-| Works | Does not work |
-|---|---|
-| staging and verifying `/var/jb` from the re-signed payload | `dpkg -i` / `-r` with maintainer scripts (depth 2) |
-| any single `/var/jb` tool as root, depth 1 | `apt-get` (spawns `/usr/lib/apt/methods/*`) |
-| file operations under the allow-list | shell scripts (every line is a child) |
-| an honest status (`ABOUT`) | tweaks / ElleKit (needs a trust cache = SPTM bypass) |
-| | `/var/jb/Library/LaunchDaemons` (needs launchd's bootstrap tables) |
+Three groups, because "it compiles and the host tests pass" is not "it works on
+the Duo". Labels: **[D]** shown on the Duo (iPhone19,4, 24B91034), **[S]** shown
+on the host only, **[F]** firmware-derived.
+
+| Proven on the Duo **[D]** | Built and host-tested, not yet shown on the Duo **[S]** | Not without a true SPTM bypass **[F]** |
+|---|---|---|
+| Terminus kernel read/write | the supervisor itself: root, unsandboxed, spawned by launchd through the RemoteCall session (`RCDuoLaunchdRequestSpawn` + `RCDuoLaunchdSpawnPersonaRoot`) | `dpkg -i` / `-r` with maintainer scripts (depth 2) |
+| a RemoteCall session inside launchd: `getpid` answered 1 in pid 1 and the thread came back (2027-01-01, exit 0) | staging and verifying `/private/var/jb` from the re-signed payload | `apt-get` (spawns `/usr/lib/apt/methods/*`) |
+| | any single `/var/jb` tool as root, depth 1 (the `p_ppid` shim) | shell scripts (every line is a child) |
+| | file operations under the allow-list | blessing a binary: the AMFI identity byte sits in a read-only zone (`_zalloc_ro_mut`); RemoteCall stays at EL0, so there is no kernel call |
+| | an honest status (`ABOUT`) | tweaks / ElleKit (needs a trust cache) |
+| | | `/var/jb/Library/LaunchDaemons` (needs launchd's bootstrap tables) |
+| | | anything after a reboot |
+
+Why the supervisor is not in the first column: on the Duo, the first run of the
+"root via launchd" action (the same session and request path this supervisor is
+spawned through) passed its `getpid` and then stopped at its first request —
+`RC DUO LAUNCHD FAIL cause=launchd:file size: malloc returned 0x0e000073bc34c000
+handler=none-installed state_restored=1 reboot_required=0`, exit 5. `posix_spawn`
+was never reached. The fault is in the engine's launchd-side `malloc`
+(`duo_milestone.m`, owner B8), so until it is fixed the flow's spawn stage ends
+with that same `cause=` and nothing is spawned.

@@ -247,12 +247,25 @@ Headless: `-duo-jb-dryrun-autorun` (validator, exit 0 when nothing fails) and
 
 ### What works now, and what does not
 
-| Works | Does not work (needs a true SPTM bypass) |
-|---|---|
-| root, unsandboxed supervisor spawned by launchd | `dpkg -i`/`-r` with maintainer scripts, `apt-get`, shell scripts: whatever a tool spawns itself is denied ("only launchd is allowed to spawn untrusted binaries") |
-| `/private/var/jb` staged from the re-signed payload, SHA-256 verified | blessing a binary (the AMFI identity byte sits in a read-only zone; RemoteCall is EL0-only, no kernel call) |
-| single `/var/jb` tools as root, depth 1 | tweaks / ElleKit (trust cache), `/var/jb/Library/LaunchDaemons` |
-| file read/write under `/var/jb`, `/tmp`, `/var/mobile` through the supervisor | anything surviving a reboot |
+Three groups, because "it builds and the host tests pass" is not "it works on
+the Duo". **[D]** shown on the Duo (iPhone19,4, 24B91034), **[S]** built and
+host-tested only, **[F]** firmware-derived.
+
+| Proven on the Duo **[D]** | Built, not yet shown on the Duo **[S]** | Not without a true SPTM bypass **[F]** |
+|---|---|---|
+| Terminus kernel read/write | root, unsandboxed supervisor spawned by launchd (`RCDuoLaunchdRequestSpawn` + `RCDuoLaunchdSpawnPersonaRoot`) | `dpkg -i`/`-r` with maintainer scripts, `apt-get`, shell scripts: whatever a tool spawns itself is denied ("only launchd is allowed to spawn untrusted binaries") |
+| a RemoteCall session inside launchd: `getpid` answered 1 in pid 1 and the thread came back (2027-01-01, exit 0) | `/private/var/jb` staged from the re-signed payload, SHA-256 verified | blessing a binary (the AMFI identity byte sits in a read-only zone, `_zalloc_ro_mut`; RemoteCall is EL0-only, so there is no kernel call) |
+| | single `/var/jb` tools as root, depth 1 | tweaks / ElleKit (trust cache), `/var/jb/Library/LaunchDaemons` |
+| | file read/write under `/var/jb`, `/tmp`, `/var/mobile` through the supervisor | anything surviving a reboot |
+
+The supervisor is in the middle column on purpose. On the Duo, the first run of
+the "root via launchd" action — the same session and request path this
+supervisor is spawned through — passed its `getpid` and stopped at its first
+request: `RC DUO LAUNCHD FAIL cause=launchd:file size: malloc returned
+0x0e000073bc34c000 handler=none-installed state_restored=1 reboot_required=0`
+(exit 5). `posix_spawn` was never reached. Until the engine's launchd-side
+`malloc` is fixed (`duo_milestone.m`), the flow's spawn stage ends with that
+`cause=` and nothing is spawned.
 
 The rule behind the right column (B9 §2): the Sandbox exec hook is evaluated
 on the **spawner**. launchd is trusted; the supervisor is not, so each of its
