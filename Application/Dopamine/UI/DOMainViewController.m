@@ -43,7 +43,10 @@
         [launchArgs containsObject:@"-launchd-getpid-autorun"] ||
         [launchArgs containsObject:@"-launchd-autorun"] ||
         [launchArgs containsObject:@"-launchd-token-autorun"] ||
-        [launchArgs containsObject:@"-agx-ring-probe-autorun"]) {
+        [launchArgs containsObject:@"-agx-ring-probe-autorun"] ||
+        [launchArgs containsObject:@"-duo-kcall-dryrun-autorun"] ||
+        [launchArgs containsObject:@"-duo-kcall-autorun"] ||
+        [launchArgs containsObject:@"-duo-bless-dryrun-autorun"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self.navigationController pushViewController:[[DOTerminusKRWViewController alloc] init] animated:NO];
         });

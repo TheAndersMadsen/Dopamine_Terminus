@@ -8,6 +8,7 @@
 #import "../Exploits/terminus/rc/demo_target.h"
 #import "../Exploits/terminus/rc/remotecall/duo_milestone.h"
 #import "../Exploits/terminus/rc/remotecall/duo_worker_io.h"
+#import "../Exploits/terminus/rc/kcall/duo_kcall.h"
 
 #import <dlfcn.h>
 #import <mach-o/loader.h>
@@ -40,6 +41,10 @@ enum {
     DOTerminusLaunchdRootProof = 2,
     DOTerminusLaunchdSandboxToken = 3,
     DOTerminusLaunchdAGXRingProbe = 9,
+    // KRW Lab actions of the kcall / blessing layer (kernel reads only on this build).
+    DOTerminusKcallDryRun = 10,
+    DOTerminusKcallCall = 11,
+    DOTerminusBlessDryRun = 12,
 };
 
 static NSString *const DOTerminusLaunchdScriptName = @"duo_root_script.sh";
@@ -83,6 +88,34 @@ static BOOL DOTerminusRunAGXRingProbe(krw_log_block_t logger, NSError **error) {
     IOObjectRelease(service);
     if (error && probeError) *error = probeError;
     return passed;
+}
+
+static NSString *DOTerminusKcallModeName(NSInteger mode)
+{
+    switch (mode) {
+    case DOTerminusKcallDryRun: return @"kcall dry-run (read-only)";
+    case DOTerminusKcallCall: return @"kcall: one side-effect-free call";
+    case DOTerminusBlessDryRun: return @"bless dry-run (read-only)";
+    default: return @"unknown";
+    }
+}
+
+static BOOL DOTerminusRunKcallAction(NSInteger mode, pid_t blessPid, krw_log_block_t logger, NSError **error)
+{
+    if (mode == DOTerminusKcallDryRun) return krw_duo_kcall_dryrun(logger, NULL, error);
+    if (mode == DOTerminusBlessDryRun) {
+        return krw_duo_bless_dryrun(blessPid > 0 ? blessPid : getpid(), logger, NULL, error);
+    }
+    // One side-effect-free call: proc_pid(our proc) must answer with our own pid. The
+    // dry-run gates it; krw_duo_kcall refuses (no EL1 mechanism) without touching the kernel.
+    KRWDuoKCallPlan plan;
+    if (!krw_duo_kcall_dryrun(logger, &plan, error)) return NO;
+    uint64_t argument = plan.proc;
+    uint64_t result = 0;
+    if (!krw_duo_kcall(0xfffffe000b17ae50ull + plan.slide, &argument, 1, &result, logger, error)) return NO;
+    if (logger) logger([NSString stringWithFormat:@"kcall proc_pid(0x%016llx) = %llu (this process is pid %d)",
+                        (unsigned long long)plan.proc, (unsigned long long)result, plan.pid]);
+    return result == (uint64_t)plan.pid;
 }
 
 static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, NSError **error) {
@@ -274,6 +307,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 @property (nonatomic, strong) UIButton *launchdPIDButton;
 @property (nonatomic, strong) UIButton *launchdRootButton;
 @property (nonatomic, strong) UIButton *launchdTokenButton;
+@property (nonatomic, strong) UIButton *kcallDryButton;
+@property (nonatomic, strong) UIButton *kcallCallButton;
+@property (nonatomic, strong) UIButton *blessDryButton;
 @property (nonatomic, strong) UITextView *logView;
 
 @property (nonatomic) dispatch_queue_t workerQueue;
@@ -307,7 +343,10 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-getpid-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"] ||
-                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"];
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-kcall-dryrun-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-kcall-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-bless-dryrun-autorun"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -591,6 +630,42 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     self.launchdTokenButton = launchdTokenButton;
     [stack addArrangedSubview:launchdTokenButton];
 
+    UIButton *kcallDryButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [kcallDryButton setTitle:@"kcall dry-run (anchors, zone tables, our AMFI identity)" forState:UIControlStateNormal];
+    [kcallDryButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [kcallDryButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    kcallDryButton.backgroundColor = [UIColor systemIndigoColor];
+    kcallDryButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    kcallDryButton.layer.cornerRadius = 10;
+    [kcallDryButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [kcallDryButton addTarget:self action:@selector(kcallDryTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.kcallDryButton = kcallDryButton;
+    [stack addArrangedSubview:kcallDryButton];
+
+    UIButton *blessDryButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [blessDryButton setTitle:@"uid-0 plan + bless dry-run for this app's binary (read-only)" forState:UIControlStateNormal];
+    [blessDryButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [blessDryButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    blessDryButton.backgroundColor = [UIColor systemIndigoColor];
+    blessDryButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    blessDryButton.layer.cornerRadius = 10;
+    [blessDryButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [blessDryButton addTarget:self action:@selector(blessDryTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.blessDryButton = blessDryButton;
+    [stack addArrangedSubview:blessDryButton];
+
+    UIButton *kcallCallButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [kcallCallButton setTitle:@"kcall: one side-effect-free call (refused until an EL1 mechanism exists)" forState:UIControlStateNormal];
+    [kcallCallButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [kcallCallButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    kcallCallButton.backgroundColor = [UIColor systemGrayColor];
+    kcallCallButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    kcallCallButton.layer.cornerRadius = 10;
+    [kcallCallButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [kcallCallButton addTarget:self action:@selector(kcallCallTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.kcallCallButton = kcallCallButton;
+    [stack addArrangedSubview:kcallCallButton];
+
     UIButton *snowButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [snowButton setTitle:@"Snow (SpringBoard)" forState:UIControlStateNormal];
     [snowButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
@@ -637,6 +712,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     self.launchdPIDButton.enabled = self.rcPIDButton.enabled;
     self.launchdRootButton.enabled = self.rcPIDButton.enabled;
     self.launchdTokenButton.enabled = self.rcPIDButton.enabled;
+    self.kcallDryButton.enabled = self.rcPIDButton.enabled;
+    self.blessDryButton.enabled = self.rcPIDButton.enabled;
+    self.kcallCallButton.enabled = self.rcPIDButton.enabled;
 }
 
 - (void)appendLog:(NSString *)line
@@ -772,6 +850,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     NSArray<NSString *> *arguments = [NSProcessInfo processInfo].arguments;
                     NSInteger mode = 0;
                     BOOL launchd = NO;
+                    BOOL kcall = NO;
                     NSString *name = @"getpid self-test";
                     if ([arguments containsObject:@"-rc-overlay-autorun"]) { mode = 1; name = @"overlay demo"; }
                     else if ([arguments containsObject:@"-five-icon-autorun"]) { mode = 2; name = @"five-icon demo"; }
@@ -781,7 +860,15 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      else if ([arguments containsObject:@"-agx-ring-probe-autorun"]) { launchd = YES; mode = DOTerminusLaunchdAGXRingProbe; }
                     else if ([arguments containsObject:@"-launchd-token-autorun"]) { launchd = YES; mode = DOTerminusLaunchdSandboxToken; }
                     else if ([arguments containsObject:@"-launchd-autorun"]) { launchd = YES; mode = DOTerminusLaunchdRootProof; }
+                    else if ([arguments containsObject:@"-duo-kcall-dryrun-autorun"]) { kcall = YES; mode = DOTerminusKcallDryRun; }
+                    else if ([arguments containsObject:@"-duo-kcall-autorun"]) { kcall = YES; mode = DOTerminusKcallCall; }
+                    else if ([arguments containsObject:@"-duo-bless-dryrun-autorun"]) { kcall = YES; mode = DOTerminusBlessDryRun; }
                     if (launchd) name = [@"launchd " stringByAppendingString:[self launchdModeName:mode]];
+                    if (kcall) name = [DOTerminusKcallModeName(mode) stringByAppendingString:@" (K2)"];
+                    int blessPid = (int)getpid();
+                    for (NSString *argument in arguments) {
+                        if ([argument hasPrefix:@"-duo-bless-pid="]) blessPid = (pid_t)[[argument substringFromIndex:15] integerValue];
+                    }
                     [self appendLog:[NSString stringWithFormat:@"[autorun] KRW ready; running RemoteCall %@", name]];
                     void (^finish)(BOOL) = ^(BOOL rcOK) {
                         [self stopKRWWithCompletion:^{
@@ -792,7 +879,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                             });
                         }];
                     };
-                    if (launchd) {
+                    if (kcall) {
+                        [self runKcallOperation:mode blessPid:blessPid completion:finish];
+                    } else if (launchd) {
                         [self runLaunchdOperation:mode completion:finish];
                     } else {
                         [self runRCOperation:mode completion:finish];
@@ -815,6 +904,61 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 - (void)stopTapped
 {
     [self stopKRWWithCompletion:nil];
+}
+
+#pragma mark - kcall / bless (K2; reads only on this build)
+
+- (void)kcallDryTapped
+{
+    [self runKcallOperation:DOTerminusKcallDryRun blessPid:0 completion:nil];
+}
+
+- (void)blessDryTapped
+{
+    [self runKcallOperation:DOTerminusBlessDryRun blessPid:(int)getpid() completion:nil];
+}
+
+- (void)kcallCallTapped
+{
+    [self runKcallOperation:DOTerminusKcallCall blessPid:0 completion:nil];
+}
+
+- (void)runKcallOperation:(NSInteger)mode blessPid:(int)blessPid completion:(void (^)(BOOL passed))completion
+{
+    if (!self.krwIsReadyFn || !self.krwIsReadyFn()) {
+        [self appendLog:@"kcall: start KRW first"];
+        if (completion) completion(NO);
+        return;
+    }
+    if (self.operationInFlight) return;
+    self.operationInFlight = YES;
+    [self updateButtonsForBusy:YES ready:YES];
+    [self appendLog:[NSString stringWithFormat:@"=== %@ ===", DOTerminusKcallModeName(mode)]];
+
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.workerQueue, ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        __block NSError *error = nil;
+        BOOL passed = NO;
+        if (mode == DOTerminusBlessDryRun) {
+            passed = krw_duo_uid0_dryrun(^(NSString *line) { [self appendLog:line]; }, NULL, &error);
+            if (!passed) {
+                [self appendLog:[NSString stringWithFormat:@"uid-0 plan FAIL: %@", error ? error.localizedDescription : @""]];
+            }
+            error = nil;
+        }
+        passed = DOTerminusRunKcallAction(mode, (pid_t)blessPid, ^(NSString *line) {
+            [self appendLog:line];
+        }, &error) && passed;
+        [self appendLog:[NSString stringWithFormat:@"%@: %@ %@", DOTerminusKcallModeName(mode), passed ? @"PASS" : @"FAIL",
+                          error ? error.localizedDescription : @""]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.operationInFlight = NO;
+            [self updateButtonsForBusy:NO ready:YES];
+            if (completion) completion(passed);
+        });
+    });
 }
 
 #pragma mark - RemoteCall (Terminus demo engine, Duo layout)
