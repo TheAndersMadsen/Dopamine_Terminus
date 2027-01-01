@@ -65,8 +65,9 @@ static BOOL DOTerminusRunAGXRingProbe(krw_log_block_t logger, NSError **error) {
         if (error) *error = DOTerminusLaunchdError(6, @"IOServiceGetMatchingService found no AGXAcceleratorG19P");
         return NO;
     }
-    NSString *objectClass = CFBridgingRelease(
-        IORegistryEntryCreateCFProperty(service, CFSTR("IOObjectClass"), kCFAllocatorDefault, 0));
+    // IOObjectCopyClass asks the kernel for the object's class. The registry
+    // property IOObjectClass came back empty on the Duo (run 19:16).
+    NSString *objectClass = CFBridgingRelease(IOObjectCopyClass(service));
     logger([NSString stringWithFormat:@"AGX ring probe: service port 0x%x class %@", service, objectClass ?: @"(none)"]);
     // The class is checked in the registry before anything is read from the
     // kernel object: +0x558 is a field of AGXAcceleratorG19P only.
@@ -180,16 +181,16 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     logger([NSString stringWithFormat:
         @"launchd root proof: from this app access(/bin/sh)=%d errno=%d access(/bin)=%d errno=%d",
         access("/bin/sh", F_OK), errno, access("/bin", F_OK), errno]);
-    logger(@"launchd root proof: clearing stale proof files, then posix_spawn /bin/sh -c <script> from launchd");
-    BOOL spawned = krw_duo_launchd_session(requests, 3, &options, logger, error);
-    logger([NSString stringWithFormat:@"launchd root proof: /bin/sh spawn pid=%d posix_spawn=%d",
-            requests[2].pid, requests[2].status]);
-    if (!spawned || requests[2].status != 0) {
-        // launchd could not run /bin/sh (on the Duo its access() to that path
-        // fails while the app container is reachable from launchd). The proof
-        // needs no shell: launchd execs this app's own binary, which writes
-        // the proof as a root, unsandboxed child before UIKit starts
-        // (main.m, -root-child-autorun). The user's script is not run then.
+    // One launchd session per process (the worker I/O token is single-use),
+    // so the spawn target is chosen before the session, never retried after.
+    // /bin/sh does not exist on iOS 27.2.1: this app and launchd both get
+    // ENOENT for it while /bin itself is there (device run 19:16). Without a
+    // shell the proof child is this app's own binary, started by launchd as a
+    // root, unsandboxed child; it writes the proof before UIKit starts.
+    BOOL haveShell = access("/bin/sh", F_OK) == 0;
+    const char *envp[64];
+    const char *selfArgv[3];
+    if (!haveShell) {
         NSString *executable = NSBundle.mainBundle.executablePath;
         NSArray<NSString *> *environment = [[krw_duo_launchd_default_environment()
             arrayByAddingObject:[NSString stringWithFormat:@"DUO_ROOT_PROOF_DIR=%@", documents]]
@@ -198,29 +199,24 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
             if (error) *error = DOTerminusLaunchdError(7, @"the spawn environment is too long");
             return NO;
         }
-        const char *envp[64];
         for (NSUInteger index = 0; index < environment.count; ++index) {
             envp[index] = environment[index].UTF8String;
         }
         envp[environment.count] = NULL;
-        const char *selfArgv[3] = {executable.UTF8String, "-root-child-autorun", NULL};
-        RCDuoLaunchdRequest retry[1];
-        memset(retry, 0, sizeof(retry));
-        retry[0].kind = RCDuoLaunchdRequestSpawn;
-        retry[0].path = executable.UTF8String;
-        retry[0].argv = selfArgv;
-        retry[0].envp = envp;
-        retry[0].flags = RCDuoLaunchdSpawnPersonaRoot;
+        selfArgv[0] = executable.UTF8String;
+        selfArgv[1] = "-root-child-autorun";
+        selfArgv[2] = NULL;
+        requests[2].path = executable.UTF8String;
+        requests[2].argv = selfArgv;
+        requests[2].envp = envp;
         logger([NSString stringWithFormat:
-            @"launchd root proof: /bin/sh spawn failed; posix_spawn the app binary (%@) from launchd", executable]);
-        NSError *retryError = nil;
-        spawned = krw_duo_launchd_session(retry, 1, &options, logger, &retryError);
-        logger([NSString stringWithFormat:@"launchd root proof: app-binary spawn pid=%d posix_spawn=%d %@",
-                retry[0].pid, retry[0].status, retryError ? retryError.localizedDescription : @""]);
-        requests[2].pid = retry[0].pid;
-        requests[2].status = retry[0].status;
-        if (!spawned && error && !*error) *error = retryError;
+            @"launchd root proof: no /bin/sh on this system; launchd will exec %@ -root-child-autorun (the user's script is not run)", executable]);
+    } else {
+        logger(@"launchd root proof: clearing stale proof files, then posix_spawn /bin/sh -c <script> from launchd");
     }
+    BOOL spawned = krw_duo_launchd_session(requests, 3, &options, logger, error);
+    logger([NSString stringWithFormat:@"launchd root proof: spawn pid=%d posix_spawn=%d",
+            requests[2].pid, requests[2].status]);
     if (!spawned || requests[2].status != 0) return NO;
     logger(@"launchd root proof: waiting for the proof");
 
@@ -244,7 +240,10 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     checks[2].path = markerPath.UTF8String;
     logger(@"launchd root proof: verifying through launchd (access / size / marker)");
     NSError *verifyError = nil;
-    BOOL verified = krw_duo_launchd_session(checks, 3, &options, logger, &verifyError);
+    BOOL verified = NO;
+    if (localText.length == 0) {
+        verified = krw_duo_launchd_session(checks, 3, &options, logger, &verifyError);
+    }
     BOOL localPassed = localText.length > 0 && [localText containsString:@"uid=0"];
     logger([NSString stringWithFormat:@"launchd root proof: %@ local_copy=%d uid0_in_copy=%d access=%d size=%d marker_access=%d %@",
             (localPassed || verified) ? @"PASS" : @"FAIL", localText.length > 0, localPassed,
