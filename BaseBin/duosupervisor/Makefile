@@ -24,7 +24,7 @@ sign: $(TARGET)
 
 $(TARGET): $(SRC) $(HDR)
 	python3 tools/mkstubs.py tbd
-	$(CC) $(CFLAGS) -nostdlib -o $@ $(SRC) -Ltbd -lsystem_kernel -lsystem_c -lsystem_malloc -lsystem_pthread -lsystem_platform -lsystem_sandbox -Wl,-dead_strip
+	$(CC) $(CFLAGS) -nostdlib -o $@ $(SRC) -Ltbd -lsystem_kernel -lsystem_c -lsystem_malloc -lsystem_pthread -lsystem_platform -lsystem_sandbox $(shell $(CC) -print-resource-dir)/lib/darwin/libclang_rt.ios.a -Wl,-dead_strip
 
 clean:
 	@rm -f $(TARGET)
