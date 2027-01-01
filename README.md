@@ -106,6 +106,19 @@ busy, a busy non-main worker thread is preferred over its main thread, a
 worker that exits takes the handler with it, and root helpers get a persona
 override.
 
+**Which thread gets parked.** Device data from the first Duo run
+(`24B91034`): launchd's worker pool rotates completely within 15–70 s and one
+thread slot was reused by a new thread at the same address with a new tag;
+only launchd's main thread persisted. The default policy is therefore
+`stable`: the thread list is sampled twice, 100 ms apart, and the non-main
+thread whose `thread_ro` and `ctid` are unchanged is taken (lowest list index
+first); when no worker is stable, the main thread. The chosen thread is
+confirmed once more before the first write to launchd, and again once it is
+parked. The poke runs for the whole session so the thread has no idle period
+in which to exit. `-launchd-thread-policy=main` parks the main thread
+directly (it cannot exit, but launchd services nothing while it is parked);
+`-launchd-thread-policy=active-worker` is odiecay's policy.
+
 | Action | What it does | Writes to the kernel? |
 |---|---|---|
 | **launchd dry-run (resolve only)** | Resolves pid 1 through the PID hash, proves it is launchd (`p_pid` field and name), lists its threads, translates every shared-cache function into launchd's slide, resolves launchd's children list, prints every address. | No |
@@ -134,6 +147,7 @@ xcrun devicectl device process launch --device <UDID> --terminate-existing --con
   com.opa334.Dopamine -- -launchd-dryrun-autorun    # resolve only, exit 0 = layout understood
 xcrun devicectl device process launch --device <UDID> --terminate-existing --console --timeout 240 \
   com.opa334.Dopamine -- -launchd-getpid-autorun    # one getpid inside launchd
+# every launchd autorun accepts -launchd-thread-policy=stable|main|active-worker
 xcrun devicectl device process launch --device <UDID> --terminate-existing --console --timeout 240 \
   com.opa334.Dopamine -- -launchd-autorun           # root proof
 xcrun devicectl device process launch --device <UDID> --terminate-existing --console --timeout 240 \
@@ -146,11 +160,15 @@ Each runs `krw_init`, resolves the layout, performs the action, runs
 ### Expected log lines (root proof)
 
 ```
+RC DUO LAUNCHD THREADS valid=N listed=N second_sample=N policy=stable chosen_list_index=K
 RC DUO LAUNCHD TARGET pid=1 proc=0x… task=0x… thread=0x… … threads=N self_slide=0x… target_slide=0x… getpid=0x… posix_spawn=0x…
 RC DUO LAUNCHD HANDLER actions=0x… ports_clear=1 stale_provenance=0
+RC DUO LAUNCHD REVALIDATE phase=pre-arm present=1 ctid=0x… tro=same result=ok
 RC DUO LAUNCHD CHILDREN p_sibling=+0x… p_children=+0x… p_ppid=+0x20
 RC DUO ARM COMPLETE helper_result=0x0 mode=queued-worker …
-RC DUO LAUNCHD TRAP exception=10 pc=0x… flags=… 
+RC DUO LAUNCHD TRAP exception=12 pc=0x… (libsystem_malloc.dylib:…+0x…) lr=0x… sp=0x… flags=1
+RC DUO LAUNCHD REVALIDATE phase=post-trap present=1 ctid=0x… tro=replaced-by-install result=ok
+
 RC DUO LAUNCHD RESULT function=getpid value=1 expected=1
 RC DUO LAUNCHD UNLINK path=/private/var/mobile/Library/Logs/duo_root_proof ret=-1
 RC ROOT SPAWN persona=0 persona_uid=0 persona_gid=0
@@ -164,17 +182,27 @@ launchd root proof: PASS local_copy=1 uid0_in_copy=1 access=0 size=… marker_ac
 
 ### Failure signatures
 
+Every failed session prints `RC DUO LAUNCHD ABORT cause=…` first and ends with
+`RC DUO LAUNCHD FAIL cause=… handler=… state_restored=… reboot_required=…`.
+
 | Log line | Meaning |
 |---|---|
-| `launchd did not take the guard trap within … ms (… pokes)` | The chosen thread never returned to user mode with the AST. launchd is left untouched by the call itself; reboot before the next run. |
+| `launchd:getpid: dispatch setup failed, nothing ran in launchd (… was not in the expected local shared cache)` | First Duo run, 2027-01-01: the dispatcher was handed an already-translated launchd address. Fixed; the call table now holds this app's addresses and the dispatcher translates them. Nothing had executed in launchd. |
+| `launchd thread rotated before arming; nothing was installed` | The chosen worker changed between selection and the first write. The session stopped before touching launchd; run it again. |
+| `launchd did not take the guard trap within … ms (… pokes)` | The chosen thread never returned to user mode with the AST. The arm words are put back and the handler is retired through XNU. |
+| `handler=gone-with-thread reboot_required=0` | A worker exited and took the exception action with it (observed on the Duo: the handler had vanished 70 s later). Nothing remains; no reboot needed. |
+| `handler=retained-on-live-thread reboot_required=1` (`RC DUO LAUNCHD CLEANUP handler_retained=1 live_thread=1`) | The null-port rotation did not complete on a thread that is still alive. Keep this app open until the reboot. |
+| `RC DUO LAUNCHD CLEANUP reply_failed=…` | The parked thread's state could not be put back. Keep the app open and reboot. |
 | `first trap was not the injected EXC_GUARD` | Another exception arrived first; the state is put back unchanged. |
 | `launchd did not deliver canonical NO_PTRAUTH state` | The kernel signed the state; nothing is dispatched and the state is put back. |
-| `RC ROOT SPAWN … ret=1` / `ret=2` | `posix_spawn` returned `EPERM` / `ENOENT`. `EPERM` with "only launchd is allowed to spawn untrusted binaries" in the kernel log means the image is not platform and the spawner was not trusted; `ENOENT` is a wrong path. |
-| `AMFI: … bailing out because of restricted entitlements` in the kernel log | The spawned binary claims entitlements it cannot validate (the stock Procursus payload does). Re-sign it with empty entitlements. |
-| `RC DUO CLEANUP target_handler_retained=1 … reboot_required=1` | The null-port rotation did not complete; this app must stay open until the reboot. |
-| `RC DUO CLEANUP target_quarantined=1 reason=not-parked ast_armed=1` | The AST was armed but no trap was seen; the arm words were restored, the port stays until reboot. |
+| `remote getpid inside launchd returned X, expected 1` | The thread did not belong to launchd or the layout is stale. State put back; do not continue. |
+| `RC ROOT SPAWN … ret=1` / `ret=2` | `posix_spawn` returned `EPERM` / `ENOENT`. `EPERM` with "only launchd is allowed to spawn untrusted binaries" in the kernel log means the image is not platform and the spawner was not trusted; otherwise check launch constraints. `ENOENT` is a wrong path. |
+| `AMFI: … bailing out because of restricted entitlements` in the kernel log | The spawned binary claims entitlements it cannot validate (the stock Procursus payload does). Re-sign with empty entitlements. |
 | `launchd's children list cannot be resolved` / `p_sibling was not found` | This app is not a direct child of launchd (a wrapper launched it); spawns still work but the pid is not reported and suspended children cannot be resumed. |
-| kernel panic with an MTE/tag fault during `RC DUO LAUNCHD THREAD index=…` | A launchd worker exited while its fields were being read. Use the main-thread policy or retry after a reboot. |
+| `RC DUO LAUNCHD CHILD ambiguous matches` | Another process with the same image name appeared as a launchd child in the same window. The child runs; its pid is unknown. |
+| `final restore was rejected` | The kernel refused the state reply. Keep the app open, reboot. |
+| `RC DUO LAUNCHD ACTIVE_OFFSETS … valid=0` | odiecay's active-thread offsets did not validate on this kernel (first Duo run). The active-worker policy then falls back to the oldest worker; `stable` does not need them. |
+| Kernel panic, MTE/tag fault, during `RC DUO LAUNCHD THREAD index=…` | A transient launchd worker exited while its fields were being read; its slot is reused with a new tag. Reboot and use `-launchd-thread-policy=main`. |
 
 ### For a supervisor, not only a script
 
