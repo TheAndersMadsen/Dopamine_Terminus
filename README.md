@@ -92,6 +92,60 @@ Duo layout, performs the SpringBoard `getpid` RemoteCall, runs `krw_deinit`,
 and exits `0` only when every stage succeeds. Progress is logged to
 `Documents/terminus_autorun.log` and to the launch console.
 
+## Root with kernel R/W only (credential-model race + exec shim)
+
+Two further actions live in `Application/Dopamine/Exploits/terminus/rc/cred_race/`.
+Both use only Terminus `krw_kreadbuf` / `krw_kwrite64_exact_noreadback`; no code
+of ours ever runs at EL1, so neither is an SPTM bypass. Addresses, instruction
+bytes and the frame arithmetic come from the iPhone19,4 / 24B91034 kernelcache
+and are re-read through kread before any write (`duo_cred_race_patterns.h` is
+generated from that kernelcache by `sptm-research/tools/b7_cred_race_patterns.py`).
+
+- **Cred race: dry-run** — a worker thread loops `setgroups()` between two copies
+  of the process' own group list, so `kauth_cred_proc_update` builds a fresh
+  credential model on that thread's kernel stack on every call. The dry-run
+  locates the live closure on the stack (three PAC-signed words plus a constant),
+  derives `model = closure - 0xf8`, checks that the frame really holds a copy of
+  the process credential, and prints the slide-adjusted addresses. Reads only.
+- **Cred race: LIVE** — after an explicit confirmation, a writer thread stores
+  eight zero bytes at `model + 0x18` (`cr_uid`, `cr_ruid`) until the worker sees
+  `getuid() == 0`. The kernel copies the model into a new read-only credential
+  and installs it into this process itself. Expected to take well under a second;
+  Stop & Restore ends it. The result is uid 0 with platform/entitlement status
+  unchanged.
+- **Shim: dry-run / control / LIVE** — fork, hold the child on a pipe, write `1`
+  into the child's `p_ppid` (`proc + 0x20`, a regular-zone field), then exec the
+  binary named in the text field. The sandbox exec rule only lets launchd
+  children exec non-platform binaries, so the exec'd child runs where the control
+  mode fails with `EPERM`. Depth one: the child can exec untrusted binaries
+  itself, its own children cannot. The child reports `getppid() == 1`.
+
+**Status:** written against the kernelcache, host-tested (`test_core_host.c`) and
+compile-checked, but not yet exercised on a device. Run the dry-runs first; they
+only read kernel memory and tell you whether the frame is where the firmware puts
+it before anything is written.
+
+`setuid(getuid())` is deliberately not the trigger: on this firmware its closure
+reports "unchanged" when the effective uid already equals the request, so it
+never reaches `kauth_cred_alloc` and has no window at all.
+
+Headless check of both primitives without any kernel write:
+
+```sh
+xcrun devicectl device process launch \
+  --device <UDID> --terminate-existing --console --timeout 240 \
+  com.opa334.Dopamine -- -root-dryrun-autorun
+```
+
+`-root-dryrun-autorun` runs `krw_init`, the credential-race dry-run and the exec
+shim dry-run (the forked child never execs), then `krw_deinit`, and exits `0` only
+when all succeed. The race core is unit-tested on a host:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -I Application/Dopamine/Exploits/terminus/rc/cred_race \
+   Application/Dopamine/Exploits/terminus/rc/cred_race/test_core_host.c -o /tmp/test_core && /tmp/test_core
+```
+
 ## Credits
 
 - **opa334** and the Dopamine team — [Dopamine](https://github.com/opa334/Dopamine)
