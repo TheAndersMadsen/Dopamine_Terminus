@@ -6968,21 +6968,21 @@
 			sourceTree = "<group>";
 		};
 		7D1A2B3C4D5E6F708192A3C2 = {
-			path = "../../../BaseBin/duosupervisor/src/tarx.c";
+			path = "tarx.c";
 			isa = "PBXFileReference";
 			name = "tarx.c";
 			lastKnownFileType = "sourcecode.c.c";
 			sourceTree = "<group>";
 		};
 		7D1A2B3C4D5E6F708192A3C3 = {
-			path = "../../../BaseBin/duosupervisor/src/sha256.c";
+			path = "sha256.c";
 			isa = "PBXFileReference";
 			name = "sha256.c";
 			lastKnownFileType = "sourcecode.c.c";
 			sourceTree = "<group>";
 		};
 		7D1A2B3C4D5E6F708192A3C4 = {
-			path = "../../../BaseBin/duosupervisor/src/protocol.c";
+			path = "protocol.c";
 			isa = "PBXFileReference";
 			name = "protocol.c";
 			lastKnownFileType = "sourcecode.c.c";
@@ -7070,7 +7070,7 @@
 				"7D1A2B3C4D5E6F708192A3C4",
 			);
 			name = "sidestep-tarx";
-			path = "../../../BaseBin/duosupervisor/src";
+			path = "../../../../../BaseBin/duosupervisor/src";
 			sourceTree = "<group>";
 		};
 		1BE918CAB59243ACB185B296 = {
