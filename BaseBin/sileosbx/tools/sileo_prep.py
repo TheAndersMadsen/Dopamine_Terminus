@@ -173,12 +173,15 @@ variable instead (needs get-task-allow, which the development profile has):
 ## what Sileo can and cannot do afterwards
 
   UI, Featured page, Sources tab, the SQLite database in its own container: yes.
-  Refreshing sources, installing packages (apt/dpkg): EPERM, by design. On
-  27.2.1 the kernel's exec hook only lets launchd spawn untrusted binaries
-  (Sandbox::hook..execve: "only launchd is allowed to spawn untrusted
-  binaries"), so no sandbox token can make Sileo run /var/jb/usr/bin/dpkg.
-  The supervisor's PKG_* socket protocol is the piece meant to close that
-  later; see notes/swarm/K4-sidestep-sileo.md.
+  Refreshing sources, installing packages (apt/dpkg): EPERM while no rooted
+  supervisor is running. On 27.2.1 the kernel's exec hook only lets launchd
+  spawn untrusted binaries (Sandbox::hook..execve: "only launchd is allowed to
+  spawn untrusted binaries"), so no sandbox token can make Sileo run
+  /var/jb/usr/bin/dpkg itself. With the rooted supervisor running (K3:
+  pre-launched as its own dev-signed app, never exec'd first inside a
+  session), the problem is solved by routing Sileo's package operations
+  through the supervisor's PKG_* socket messages instead of posix_spawn; see
+  notes/swarm/K4-sidestep-sileo.md.
 
 ## files
 

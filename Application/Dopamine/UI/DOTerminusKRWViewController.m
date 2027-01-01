@@ -147,23 +147,6 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
         logger([NSString stringWithFormat:@"symbols %s: %lu function boundaries", leaf, (unsigned long)[map componentsSeparatedByString:@"\n"].count - 1]);
     }
     logger([NSString stringWithFormat:@"container-init dump: %d libraries", found]);
-    // The userspace side of the spawn problem lives in launchd, containermanagerd,
-    // amfid and sandboxd. Copy the real binaries next to the dumps for offline
-    // analysis (they are world-readable system files).
-    NSFileManager *fmCopy = NSFileManager.defaultManager;
-    for (NSString *source in @[@"/sbin/launchd", @"/usr/libexec/containermanagerd", @"/usr/libexec/amfid",
-                               @"/usr/libexec/sandboxd", @"/usr/libexec/trustd"]) {
-        NSString *destination = [documents stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"sysbin-%@", source.lastPathComponent]];
-        [fmCopy removeItemAtPath:destination error:nil];
-        NSError *copyError = nil;
-        if ([fmCopy copyItemAtPath:source toPath:destination error:&copyError]) {
-            unsigned long long size = [[fmCopy attributesOfItemAtPath:destination error:nil][NSFileSize] unsignedLongLongValue];
-            logger([NSString stringWithFormat:@"copied %@ (%llu bytes)", source, size]);
-        } else {
-            logger([NSString stringWithFormat:@"copy %@ failed: %@", source, copyError.localizedDescription ?: @"?"]);
-        }
-    }
 
     // The containerize/skip decision is computed by a call out of
     // libsystem_containermanager (its 0x20b74 bl). Resolve the callees by name
@@ -775,10 +758,11 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 
     UILabel *sidestepNote = [self makeValueLabelWithFont:[UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular] color:[UIColor secondaryLabelColor]];
     sidestepNote.numberOfLines = 0;
-    sidestepNote.text = @"Sidestep (Duo, no root child). Order: Start KRW, one launchd session (mkdir /private/var/jb, chown to mobile, "
-                         "issue the read-write token for /), then everything in this app as mobile: bootstrap in-process, rootless links, "
-                         "apt sources, the Sileo token file. Sileo is a dev-signed app installed from the Mac; libsileosbx consumes the tokens there. "
-                         "Sileo -> dpkg/apt stays EPERM (kernel rule on 27.2.1).";
+    sidestepNote.text = @"Sidestep (Duo). Order: Start KRW, one launchd session (mkdir /private/var/jb, chown to mobile, issue the "
+                         "read-write token for /; nothing is exec'd), then either in this app as mobile (bootstrap in-process, rootless links, "
+                         "apt sources) or through a running rooted supervisor (K3: pre-launched as its own app) — default: supervisor if its "
+                         "socket answers, else in-app. Either way the Sileo token file lands in Sileo's container; Sileo is a dev-signed app "
+                         "installed from the Mac and libsileosbx consumes the tokens there. Sileo -> dpkg/apt: EPERM in-app; PKG_* with the supervisor.";
     [stack addArrangedSubview:sidestepNote];
 
     UILabel *sidestepTable = [self makeValueLabelWithFont:[UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular] color:[UIColor secondaryLabelColor]];

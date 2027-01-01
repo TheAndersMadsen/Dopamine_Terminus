@@ -4,7 +4,9 @@
  * Loaded into Sileo (org.coolstar.SileoStore) at process start, as an
  * LC_LOAD_DYLIB that the host tool BaseBin/sileosbx/tools/sileo_prep.py adds
  * to the Sileo binary. Sileo is a normal development-signed, sandboxed app;
- * no root process exists on this path. The Dopamine app has launchd issue
+ * no root process is needed for this half (the Dopamine app can stage the
+ * bootstrap itself, or let a rooted supervisor do it — K3). Either way the
+ * Dopamine app has launchd issue
  * sandbox extension tokens (sandbox_extension_issue_file inside pid 1) and
  * leaves them in this app's own container, one per line. This constructor
  * consumes them here, repairs the one symlink Sileo depends on, writes a

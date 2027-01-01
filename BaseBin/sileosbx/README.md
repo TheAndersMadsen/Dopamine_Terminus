@@ -1,20 +1,27 @@
 # libsileosbx (BaseBin/sileosbx)
 
 The Sileo-side half of the **sidestep path** for the Duo (iPhone19,4 / A20 Pro,
-iOS 27.2.1 24B91034): Sileo installed and showing its UI with **no root child
-process**. Pure C, libSystem only, no entitlements.
+iOS 27.2.1 24B91034): Sileo installed and showing its UI — with no root
+process at all, or with the rooted supervisor when one is running. Pure C,
+libSystem only, no entitlements.
 
 ## Why it exists
 
-On 27.2.1 every raw launchd child aborts in `_container_init` and any spawn
-with persona or container attributes deadlocks the device, so nothing can
-stage `/var/jb` for Sileo as root. What does work, proven on the Duo on
-2027-01-01: launchd (uid 0, unsandboxed) issues a `com.apple.app-sandbox.read-write`
-token for `/` from inside a RemoteCall session, and a process that consumes it
-can write under `/private/var`. The Dopamine app does that for itself and
-unpacks the bootstrap in-process (`DODuoSidestepFlow`, `-duo-sidestep-autorun`).
-Sileo needs the same: it is a normal development-signed, sandboxed app. This
-dylib is loaded into Sileo at process start and consumes the tokens for it.
+Sileo is a normal development-signed, sandboxed app, so it cannot read
+`/var/jb` or `/private/var/mobile/Library/Sileo` on its own. What opens those
+paths is proven on the Duo (2027-01-01): launchd (uid 0, unsandboxed) issues a
+`com.apple.app-sandbox.read-write` token for `/` from inside a RemoteCall
+session, and a process that consumes it can read and write under
+`/private/var`. The Dopamine app has launchd issue a second token for Sileo
+and leaves it in Sileo's data container; this dylib is loaded into Sileo at
+process start and consumes it.
+
+How `/private/var/jb` came to exist does not matter to this half: either the
+Dopamine app unpacked the bootstrap itself as mobile (`-duo-sidestep-autorun`,
+in-app path), or a rooted supervisor did (`-duo-sidestep-path=supervisor`;
+K3, notes/swarm/K3-launchd-deadlock.md: pre-launch the supervisor as its own
+dev-signed app, never exec a vnode without a cs_blob inside a session, reboot
+after a session that hung).
 
 ## What it does at load (constructor, then nothing else)
 
@@ -33,12 +40,20 @@ dylib is loaded into Sileo at process start and consumes the tokens for it.
 No hooks, no threads, no exec, no `posix_spawn`. A failure is logged and
 Sileo continues (it then runs like an unjailbroken Sileo).
 
-Not solved here, by design: Sileo -> dpkg/apt stays **EPERM**. On 27.2.1 the
-kernel's exec hook only lets launchd spawn untrusted binaries ("only launchd
-is allowed to spawn untrusted binaries", `Sandbox::hook..execve`
-0xfffffe000a97c4cc); no sandbox token changes that. The supervisor's
-`JBSUP_MSG_PKG_*` socket protocol (BaseBin/duosupervisor/src/jbsup_protocol.h)
-is the piece meant to close it later.
+Sileo -> dpkg/apt: **EPERM on the in-app path.** On 27.2.1 the kernel's exec
+hook only lets launchd spawn untrusted binaries ("only launchd is allowed to
+spawn untrusted binaries", `Sandbox::hook..execve` 0xfffffe000a97c4cc); no
+sandbox token changes that. **With the rooted supervisor running the problem
+is solved by routing through its `JBSUP_MSG_PKG_*` messages**
+(BaseBin/duosupervisor/src/jbsup_protocol.h: PKG_INSTALL, PKG_REMOVE,
+PKG_CONFIGURE_ALL, PKG_QUERY): the supervisor, a launchd child, is the
+trusted spawner, so Sileo's package operations go to the socket instead of
+`posix_spawn`. The status view of the flow probes `PKG_QUERY` against a
+connected supervisor. Still open on that route: the server side answers
+`NOT_SUPPORTED` until its package operations land, the Sileo side needs a
+`posix_spawn` interposer for `/var/jb/usr/bin/{dpkg,apt-get,…}` (stock Sileo
+spawns with persona 99 in `spawnAsRoot`), and depth 2 (maintainer scripts,
+apt methods) is denied even for the supervisor (B10).
 
 ## Build
 
@@ -159,7 +174,7 @@ and `Documents/duo_sidestep_report.txt` in Dopamine's.
 
 | Expected [M] | Not expected |
 |---|---|
-| Sileo launches, Featured page and Sources tab render, `sileo.sqlite3` is created under its container's `Library/Sileo/Database` | source refresh, installs, removals: `apt-get`/`dpkg` return EPERM |
+| Sileo launches, Featured page and Sources tab render, `sileo.sqlite3` is created under its container's `Library/Sileo/Database` | in-app path: source refresh, installs, removals return EPERM; supervisor path: they go through `PKG_*` (server side / Sileo proxy = next piece) |
 | Sources list shows Procursus, Chariz, Havoc (seeded) | tweaks, ElleKit, LaunchDaemons, anything after a reboot |
 | log: `token: consumed handle=N`, `link ... already points at` / `repaired` | |
 
