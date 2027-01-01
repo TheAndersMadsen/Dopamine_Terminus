@@ -16,8 +16,10 @@
 #import <string.h>
 #import <sys/sysctl.h>
 #import <sys/wait.h>
+#import <IOKit/IOKitLib.h>
 #import <sys/utsname.h>
 #import <unistd.h>
+#import <errno.h>
 
 typedef void (^DOTerminusLogBlock)(NSString *line);
 
@@ -39,6 +41,7 @@ enum {
     DOTerminusLaunchdGetPID = 1,
     DOTerminusLaunchdRootProof = 2,
     DOTerminusLaunchdSandboxToken = 3,
+    DOTerminusLaunchdAGXRingProbe = 9,
 };
 
 static NSString *const DOTerminusLaunchdScriptName = @"duo_root_script.sh";
@@ -63,7 +66,37 @@ static NSError *DOTerminusLaunchdError(NSInteger code, NSString *message) {
 // action and its own verification passed.
 static NSString *const DOTerminusLaunchdPolicyPrefix = @"-launchd-thread-policy=";
 
+// Read-only: is XNU's firmware ring the one the GPU firmware publishes to?
+static BOOL DOTerminusRunAGXRingProbe(krw_log_block_t logger, NSError **error) {
+    // IOServiceMatching's dictionary is consumed by IOServiceGetMatchingService.
+    CFMutableDictionaryRef matching = IOServiceMatching("AGXAcceleratorG19P");
+    mach_port_t service = IOServiceGetMatchingService(kIOMainPortDefault, matching);
+    if (service == MACH_PORT_NULL) {
+        if (error) *error = DOTerminusLaunchdError(6, @"IOServiceGetMatchingService found no AGXAcceleratorG19P");
+        return NO;
+    }
+    // IOObjectCopyClass asks the kernel for the object's class. The registry
+    // property IOObjectClass came back empty on the Duo (run 19:16).
+    NSString *objectClass = CFBridgingRelease(IOObjectCopyClass(service));
+    logger([NSString stringWithFormat:@"AGX ring probe: service port 0x%x class %@", service, objectClass ?: @"(none)"]);
+    // The class is checked in the registry before anything is read from the
+    // kernel object: +0x558 is a field of AGXAcceleratorG19P only.
+    if (![objectClass isEqualToString:@"AGXAcceleratorG19P"]) {
+        IOObjectRelease(service);
+        if (error) *error = DOTerminusLaunchdError(6, [NSString stringWithFormat:
+            @"the service is of class %@, not AGXAcceleratorG19P", objectClass ?: @"(none)"]);
+        return NO;
+    }
+    BOOL same = NO;
+    NSError *probeError = nil;
+    BOOL passed = krw_duo_agx_ring_probe(service, logger, &same, &probeError);
+    IOObjectRelease(service);
+    if (error && probeError) *error = probeError;
+    return passed;
+}
+
 static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, NSError **error) {
+    if (mode == DOTerminusLaunchdAGXRingProbe) return DOTerminusRunAGXRingProbe(logger, error);
     RCDuoLaunchdOptions options;
     memset(&options, 0, sizeof(options));
     // -launchd-thread-policy=stable|main|active-worker (default stable).
@@ -155,10 +188,47 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     requests[2].path = "/bin/sh";
     requests[2].argv = argv;
     requests[2].flags = RCDuoLaunchdSpawnPersonaRoot;
-    logger(@"launchd root proof: clearing stale proof files, then posix_spawn /bin/sh -c <script> from launchd");
-    if (!krw_duo_launchd_session(requests, 3, &options, logger, error)) return NO;
-    logger([NSString stringWithFormat:@"launchd root proof: spawned pid=%d posix_spawn=%d; waiting for the proof",
+    logger([NSString stringWithFormat:
+        @"launchd root proof: from this app access(/bin/sh)=%d errno=%d access(/bin)=%d errno=%d",
+        access("/bin/sh", F_OK), errno, access("/bin", F_OK), errno]);
+    // One launchd session per process (the worker I/O token is single-use),
+    // so the spawn target is chosen before the session, never retried after.
+    // /bin/sh does not exist on iOS 27.2.1: this app and launchd both get
+    // ENOENT for it while /bin itself is there (device run 19:16). Without a
+    // shell the proof child is this app's own binary, started by launchd as a
+    // root, unsandboxed child; it writes the proof before UIKit starts.
+    BOOL haveShell = access("/bin/sh", F_OK) == 0;
+    const char *envp[64];
+    const char *selfArgv[3];
+    if (!haveShell) {
+        NSString *executable = NSBundle.mainBundle.executablePath;
+        NSArray<NSString *> *environment = [[krw_duo_launchd_default_environment()
+            arrayByAddingObject:[NSString stringWithFormat:@"DUO_ROOT_PROOF_DIR=%@", documents]]
+            arrayByAddingObject:@"DUO_ROOT_PROOF_SOURCE=app-binary"];
+        if (environment.count >= 64) {
+            if (error) *error = DOTerminusLaunchdError(7, @"the spawn environment is too long");
+            return NO;
+        }
+        for (NSUInteger index = 0; index < environment.count; ++index) {
+            envp[index] = environment[index].UTF8String;
+        }
+        envp[environment.count] = NULL;
+        selfArgv[0] = executable.UTF8String;
+        selfArgv[1] = "-root-child-autorun";
+        selfArgv[2] = NULL;
+        requests[2].path = executable.UTF8String;
+        requests[2].argv = selfArgv;
+        requests[2].envp = envp;
+        logger([NSString stringWithFormat:
+            @"launchd root proof: no /bin/sh on this system; launchd will exec %@ -root-child-autorun (the user's script is not run)", executable]);
+    } else {
+        logger(@"launchd root proof: clearing stale proof files, then posix_spawn /bin/sh -c <script> from launchd");
+    }
+    BOOL spawned = krw_duo_launchd_session(requests, 3, &options, logger, error);
+    logger([NSString stringWithFormat:@"launchd root proof: spawn pid=%d posix_spawn=%d",
             requests[2].pid, requests[2].status]);
+    if (!spawned || requests[2].status != 0) return NO;
+    logger(@"launchd root proof: waiting for the proof");
 
     // The child runs on its own. Its copy in this app's container is the
     // only proof this sandboxed process can read without a token.
@@ -180,7 +250,10 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     checks[2].path = markerPath.UTF8String;
     logger(@"launchd root proof: verifying through launchd (access / size / marker)");
     NSError *verifyError = nil;
-    BOOL verified = krw_duo_launchd_session(checks, 3, &options, logger, &verifyError);
+    BOOL verified = NO;
+    if (localText.length == 0) {
+        verified = krw_duo_launchd_session(checks, 3, &options, logger, &verifyError);
+    }
     BOOL localPassed = localText.length > 0 && [localText containsString:@"uid=0"];
     logger([NSString stringWithFormat:@"launchd root proof: %@ local_copy=%d uid0_in_copy=%d access=%d size=%d marker_access=%d %@",
             (localPassed || verified) ? @"PASS" : @"FAIL", localText.length > 0, localPassed,
@@ -248,7 +321,8 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-dryrun-autorun"] ||
-                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-autorun"];
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -784,6 +858,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     else if ([arguments containsObject:@"-snow-autorun"]) { mode = 3; name = @"snow demo"; }
                     else if ([arguments containsObject:@"-launchd-dryrun-autorun"]) { launchd = YES; mode = DOTerminusLaunchdDryRun; }
                     else if ([arguments containsObject:@"-launchd-getpid-autorun"]) { launchd = YES; mode = DOTerminusLaunchdGetPID; }
+                     else if ([arguments containsObject:@"-agx-ring-probe-autorun"]) { launchd = YES; mode = DOTerminusLaunchdAGXRingProbe; }
                     else if ([arguments containsObject:@"-launchd-token-autorun"]) { launchd = YES; mode = DOTerminusLaunchdSandboxToken; }
                     else if ([arguments containsObject:@"-launchd-autorun"]) { launchd = YES; mode = DOTerminusLaunchdRootProof; }
                     BOOL duoJailbreak = NO;
@@ -1071,6 +1146,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     case DOTerminusLaunchdGetPID: return @"getpid";
     case DOTerminusLaunchdRootProof: return @"root proof";
     case DOTerminusLaunchdSandboxToken: return @"sandbox token";
+    case DOTerminusLaunchdAGXRingProbe: return @"AGX ring probe (read-only)";
     default: return @"unknown";
     }
 }

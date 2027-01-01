@@ -170,8 +170,8 @@ RC DUO LAUNCHD TRAP exception=12 pc=0x… (libsystem_malloc.dylib:…+0x…) lr=
 RC DUO LAUNCHD REVALIDATE phase=post-trap present=1 ctid=0x… tro=replaced-by-install result=ok
 
 RC DUO LAUNCHD RESULT function=getpid value=1 expected=1
-RC DUO LAUNCHD PTR label=launchd:file size tagged=0x0e000073bc34c000 untagged=0x000073bc34c000 tag=0x0e form=tagged
-RC DUO LAUNCHD BUFFER label=launchd:file size tagged=0x0e… untagged=0x… tag=0x0e size=0x240 mapping=[0x…,0x…) map_tag=0x00 protection=0x3 alias=… visited=… result=ok
+RC DUO LAUNCHD PTR label=launchd:unlink tagged=0x0e000073bc34c000 untagged=0x000073bc34c000 tag=0x0e form=tagged
+RC DUO LAUNCHD BUFFER label=launchd:unlink method=malloc tagged=0x0e… untagged=0x… tag=0x0e size=0x240 mapping=[0x…,0x…) map_tag=0x00 protection=0x3 alias=1 visited=… result=ok
 RC DUO LAUNCHD UNLINK path=/private/var/mobile/Library/Logs/duo_root_proof ret=-1
 RC ROOT SPAWN persona=0 persona_uid=0 persona_gid=0
 RC ROOT SPAWN path=/bin/sh flags=0x4 ret=0
@@ -187,14 +187,25 @@ validate remote buffers (`RC DUO LAUNCHD MAPPROBE kind=stack|mmap|malloc|code �
 `RC DUO LAUNCHD MAPLAYOUT … result=ok`, `RC DUO LAUNCHD MAP launchd_map=0x… entries=N …`).
 
 **Tagged remote pointers.** On the Duo (24B91034) the pointer `malloc` returns inside
-launchd carries a tag in its top byte (`0x0e000073bc34c000`; user code and the kernel ignore
-that byte, and `libsystem_malloc` of this build never writes it). Such a value is used exactly
-as returned by every call made inside launchd, because it is what launchd's own code expects.
-The engine never touches a remote buffer from the kernel side (all writes are remote `setjmp`
-spills), so the untagged address (`& 0x00ffffffffffffff`) serves one purpose: launchd's own
-`vm_map` must show it as writable malloc memory before the first spill. The `vm_map` layout is
-confirmed read-only on this app's own map first. Every pointer returned inside launchd is
-logged as `RC DUO LAUNCHD PTR … tagged=… untagged=… tag=… form=plain|tagged`.
+launchd carries a tag in bits 59–56 (`0x0e000073bc34c000` on one allocation,
+`0x0b000073bc34c280` on another): the ARM MTE pointer form. `libsystem_malloc` of this
+build writes it — its `__text` holds 187 MTE instructions, and every allocation ends in
+`ldg / gmi / irg` (read the block's tag, add it to an exclusion mask `0xaaab` for an even
+block index or `0xd555` for an odd one, draw a random allowed tag) followed by `stg`/`st2g`,
+which tag the memory itself. It is Apple's xzone allocator scheme: the tag is random within
+its parity class, `0x0` and `0xf` are never used, and no tag value is special-cased. Because
+the memory is tagged, the value exactly as returned is the only safe one inside launchd, so
+every call made there keeps it. The engine never touches a remote buffer from the kernel
+side (all writes are remote `setjmp` spills), so the untagged address (`& 0x00ffffffffffffff`)
+has one purpose: launchd's own `vm_map` must show it as writable malloc memory before the
+first spill. The `vm_map` layout (`task->map` +0x28, list header, `vm_map_entry`) is taken
+from XNU-12377 and confirmed read-only on this app's own map first (stack, `mmap`, `malloc`
+and shared-cache probes must all come out with their known protections); a session with
+requests stops before arming if that fails. launchd's map is walked once per mapping and
+later buffers inside a proven mapping are accepted from that. Should `malloc`'s value ever
+be refused, an anonymous `mmap` inside launchd is tried and proven the same way. Every
+pointer returned inside launchd is logged as `RC DUO LAUNCHD PTR … tagged=… untagged=… tag=…
+form=plain|tagged`, every buffer as `RC DUO LAUNCHD BUFFER … method=malloc|mmap … result=ok`.
 
 ### Failure signatures
 
@@ -218,7 +229,8 @@ Every failed session prints `RC DUO LAUNCHD ABORT cause=…` first and ends with
 | `RC DUO LAUNCHD CHILD ambiguous matches` | Another process with the same image name appeared as a launchd child in the same window. The child runs; its pid is unknown. |
 | `final restore was rejected` | The kernel refused the state reply. Keep the app open, reboot. |
 | `RC DUO LAUNCHD ACTIVE_OFFSETS … valid=0` | odiecay's active-thread offsets did not validate on this kernel (first Duo run). The active-worker policy then falls back to the oldest worker; `stable` does not need them. |
-| `launchd:<request>: launchd returned 0x…, which is not a 39-bit user address with an optional top-byte tag` | Second Duo run family: the value is 0, above the 39-bit space, not 16-byte aligned, or has bits set between bit 39 and the tag byte. Nothing was written into launchd. |
+| `launchd:<request>: malloc returned 0x0e000073bc34c000` / `0x0b000073bc34c280` | Duo runs of 2027-01-01 (`ad102e0`): the engine's own check refused the MTE-tagged pointer. The `malloc` had run; nothing was written; state restored and handler cleared (`reboot_required=0`). Fixed: tagged pointers are accepted and proven against launchd's map. |
+| `launchd:<request>: launchd returned 0x…, which is not a 39-bit user address with an optional top-byte tag` | The value is 0, above the 39-bit space, not 16-byte aligned, or has bits set between bit 39 and the tag byte. Nothing was written into launchd. |
 | `task+0x28 does not hold this app's vm_map (…)` / `no vm_map_entry layout (… probes) explains this app's own mappings` / `launchd's task+0x28 is not a user map like this app's` | The map layout could not be confirmed on this build (read-only checks on this app's own map). With requests the session stops before arming; a `getpid`-only session continues and only reports it. |
 | `launchd:<request>: 0x… is not mapped` / `mapping […,…) offers protection 0x…, needed 0x3` / `lies in a mapping tagged N, not in malloc memory` / `mapping […] carries top byte 0x…, the returned pointer 0x… has 0x…` | `malloc` in launchd returned something its own map does not show as writable malloc memory. The buffer is not used; the session ends cleanly. |
 | `launchd:<request>: the map changed during the walk` / `entry … is malformed` / `the entry list is longer than its count` | launchd's map was inconsistent while it was read (it is not parked until the trap). A changed map is walked again twice; the session stops if it never settles. |
@@ -238,94 +250,6 @@ wait, have the KRW owner set the child's `p_ppid` to 1 with
 `krw_duo_patch_proc_ppid()`, and only then exec (see
 `notes/swarm/B9-unsigned-exec.md` §5.3). Signing: empty entitlements, ad-hoc
 or one Apple Development identity.
-
-## Jailbreak (Duo, SPTM-free)
-
-The KRW Lab has a fourth block, **"Jailbreak (Duo, SPTM-free)"**, for what is
-possible on 27.2.1 without an SPTM bypass. It is a staged flow around one
-root process, `duosupervisor` ([`BaseBin/duosupervisor`](BaseBin/duosupervisor/README.md)),
-that launchd starts through the RemoteCall session above.
-
-```
-Start KRW ─► sandbox token ─► launchd dry-run ─► spawn supervisor ─► bootstrap ─► status
-   (KRW Lab)   (launchd issues   (resolve only)    (posix_spawn inside   (re-signed    (about,
-                a / read-write    no writes)        launchd, persona      payload into  proof file)
-                token; the app                      root: uid 0, parent   /private/var/jb,
-                consumes it)                        pid 1)                SHA-256 checked)
-```
-
-| Button | What it does | Kernel writes |
-|---|---|---|
-| **dry-run validator** | Checks every prerequisite without spawning anything: KRW, Duo layout (reads), the bundled supervisor's signature (must carry no entitlements), the re-signed payload in `Documents` against `SHA256SUMS`, the token, whether a supervisor already answers, the proof file, `/private/var/jb`. | none |
-| **run full flow** | The chain above; stops at the first failure. | the launchd sessions (as above) |
-| **root exec test** | Baseline: a plain spawn by the supervisor is denied (`JBSUP_E_NOT_LAUNCHD_PARENT`). Then `/var/jb/usr/bin/id` runs as root through the two-phase shim: the supervisor forks and parks the child, the app rewrites the child's `p_ppid` to 1 with `krw_duo_patch_proc_ppid`, the child execs. Expect `uid=0(root)`. | one 32-bit write to `proc+0x20` |
-| **status** | `about` from the supervisor, bootstrap status, the proof file. | none |
-
-Headless: `-duo-jb-dryrun-autorun` (validator, exit 0 when nothing fails) and
-`-duo-jb-autorun` (full flow; exit 0 only when the supervisor answered and
-`/private/var/jb` is verified).
-
-### What works now, and what does not
-
-Three groups, because "it builds and the host tests pass" is not "it works on
-the Duo". **[D]** shown on the Duo (iPhone19,4, 24B91034), **[S]** built and
-host-tested only, **[F]** firmware-derived.
-
-| Proven on the Duo **[D]** | Built, not yet shown on the Duo **[S]** | Not without a true SPTM bypass **[F]** |
-|---|---|---|
-| Terminus kernel read/write | root, unsandboxed supervisor spawned by launchd (`RCDuoLaunchdRequestSpawn` + `RCDuoLaunchdSpawnPersonaRoot`) | `dpkg -i`/`-r` with maintainer scripts, `apt-get`, shell scripts: whatever a tool spawns itself is denied ("only launchd is allowed to spawn untrusted binaries") |
-| a RemoteCall session inside launchd: `getpid` answered 1 in pid 1 and the thread came back (2027-01-01, exit 0) | `/private/var/jb` staged from the re-signed payload, SHA-256 verified | blessing a binary (the AMFI identity byte sits in a read-only zone, `_zalloc_ro_mut`; RemoteCall is EL0-only, so there is no kernel call) |
-| | single `/var/jb` tools as root, depth 1 | tweaks / ElleKit (trust cache), `/var/jb/Library/LaunchDaemons` |
-| | file read/write under `/var/jb`, `/tmp`, `/var/mobile` through the supervisor | anything surviving a reboot |
-
-The supervisor is in the middle column on purpose. On the Duo, the first run of
-the "root via launchd" action — the same session and request path this
-supervisor is spawned through — passed its `getpid` and stopped at its first
-request: `RC DUO LAUNCHD FAIL cause=launchd:file size: malloc returned
-0x0e000073bc34c000 handler=none-installed state_restored=1 reboot_required=0`
-(exit 5). `posix_spawn` was never reached. Until the engine's launchd-side
-`malloc` is fixed (`duo_milestone.m`), the flow's spawn stage ends with that
-`cause=` and nothing is spawned.
-
-The rule behind the right column (B9 §2): the Sandbox exec hook is evaluated
-on the **spawner**. launchd is trusted; the supervisor is not, so each of its
-children gets `p_ppid = 1` written by the app before it execs; a tool's own
-children get nothing. Library validation between ad-hoc dylibs is untested on
-the Duo (B9 §6.2), which is another reason `dpkg` is not claimed.
-
-### One-time preparation
-
-```sh
-# 1. Build the supervisor (CI does this with make -C BaseBin; ad-hoc, NO entitlements)
-make -C BaseBin/duosupervisor            # iOS, needs Xcode + ldid
-make -C BaseBin/duosupervisor -f Makefile.host test   # host tests (Linux/macOS)
-
-# 2. Re-sign the Procursus payload without entitlements (B9 §6.1), then push it
-python3 BaseBin/duosupervisor/tools/duo-resign-payload.py \
-   <procursus-duo-rootless-1900.tar> BaseBin/duosupervisor/payload
-xcrun devicectl device copy to --device <UDID> --domain-type appDataContainer \
-   --domain-identifier com.opa334.Dopamine --source BaseBin/duosupervisor/payload/procursus-duo-rootless-1900-adhoc.tar \
-   --destination Documents/procursus-duo-rootless-1900-adhoc.tar
-xcrun devicectl device copy to --device <UDID> --domain-type appDataContainer \
-   --domain-identifier com.opa334.Dopamine --source BaseBin/duosupervisor/payload/payload-files.sha256 \
-   --destination Documents/payload-files.sha256
-cp BaseBin/duosupervisor/payload/SHA256SUMS <same way, Documents/SHA256SUMS>
-```
-
-The token file (`Library/Caches/duo_supervisor.token` in the app container)
-and the supervisor copy (`Documents/duosupervisor`, 0755) are made by the flow.
-
-### Failure signatures
-
-| Log line | Meaning |
-|---|---|
-| `[check] FAIL supervisor binary: carries an entitlements blob` | The supervisor was signed with entitlements; rebuild with `make -C BaseBin/duosupervisor` (`ldid -Cadhoc -s`). |
-| `[check] FAIL re-signed payload: … does NOT match SHA256SUMS` | Push the tarball produced by the re-sign tool, with its `SHA256SUMS`. |
-| `the supervisor rejected the token` | A supervisor from an earlier app run is still alive with the old token. Reboot (nothing is persistent), or let the flow fail and reboot. |
-| `posix_spawn inside launchd returned 1` / `2` | `EPERM`: AMFI refused the image (entitlements) or the sandbox hook denied it; `ENOENT`: wrong path. The copy in `Documents` is chmod 0755 by the flow. |
-| `exec diagnostic: … status -3` | Expected: a plain spawn by the supervisor is denied. `status 0` here would mean the hook did not fire (unexpected on 24B91034). |
-| `execve failed inside the child: Operation not permitted` | The `p_ppid` rewrite did not take effect; check the `RC DUO PATCH_PPID` line before it. |
-| `connect: Operation not permitted (sandbox); trying the callback fallback` | The app sandbox denies `connect()`; the supervisor connects to a listener in the app container instead. |
 
 ## Credits
 
