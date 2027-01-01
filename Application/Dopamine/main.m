@@ -20,12 +20,36 @@
 #import <unistd.h>
 
 // Root-proof child: launchd exec'd this binary as a root, unsandboxed child
-// (the Duo's launchd cannot look up /bin/sh). It writes the same lines as
-// the default script and exits before UIKit starts. Returns 0 when at least
-// one copy was written.
-static int DOWriteRootChildProof(void) {
+// (there is no /bin/sh on 27.2.1). Two files, so a failure says how far it got:
+// duo_root_child  - written at main() entry: pid/ppid/uid, argc/argv, the
+//                   proof directory (unset means the envp never arrived).
+// duo_root_proof  - the proof itself (uid=0 ...), also mirrored where launchd
+//                   can check it. Plain C, before UIKit starts.
+static void DORootChildSave(const char *path, const char *text, int length) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return;
+    ssize_t count = write(fd, text, (size_t)length);
+    (void)count;
+    fchmod(fd, 0666);
+    fchown(fd, 501, 501);
+    close(fd);
+}
+
+static int DOWriteRootChildProof(int argc, char **argv) {
     const char *directory = getenv("DUO_ROOT_PROOF_DIR");
-    if (!directory || !*directory) return 3;
+    char marker[1200], appMarker[1100];
+    int markerLength = snprintf(marker, sizeof(marker),
+        "duo_root_child\npid=%d ppid=%d uid=%d euid=%d\nargc=%d arg1=%s\nproof_dir=%s\n",
+        getpid(), getppid(), getuid(), geteuid(),
+        argc, argc > 1 ? argv[1] : "(none)", directory ? directory : "(unset)");
+    if (markerLength <= 0) return 4;
+    DORootChildSave("/var/mobile/duo_root_marker", marker, markerLength);
+    if (directory && *directory) {
+        snprintf(appMarker, sizeof(appMarker), "%s/duo_root_child", directory);
+        DORootChildSave(appMarker, marker, markerLength);
+    } else {
+        return 3;
+    }
     time_t now = time(NULL);
     struct tm local;
     localtime_r(&now, &local);
@@ -33,33 +57,23 @@ static int DOWriteRootChildProof(void) {
     strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%S%z", &local);
     struct utsname uts;
     uname(&uts);
-    char text[1024];
+    char text[1024], appProof[1100];
     int length = snprintf(text, sizeof(text),
         "duo_root_proof\nuid=%d gid=%d euid=%d egid=%d\npid=%d ppid=%d\ndate=%s\nos=%s hw=%s\n",
         getuid(), getgid(), geteuid(), getegid(), getpid(), getppid(),
         date, uts.release, uts.machine);
     if (length <= 0 || length >= (int)sizeof(text)) return 4;
-    char appCopy[1024];
-    snprintf(appCopy, sizeof(appCopy), "%s/duo_root_proof", directory);
-    const char *paths[3] = {appCopy,
-        "/private/var/mobile/Library/Logs/duo_root_proof", "/var/mobile/duo_root_marker"};
-    int written = 0;
-    for (unsigned index = 0; index < 3; ++index) {
-        int fd = open(paths[index], O_WRONLY | O_CREAT | O_TRUNC, 0666);
-        if (fd < 0) continue;
-        ssize_t count = write(fd, text, (size_t)length);
-        (void)count;
-        fchmod(fd, 0666);
-        fchown(fd, 501, 501);
-        close(fd);
-        ++written;
-    }
-    return written ? 0 : 4;
+    snprintf(appProof, sizeof(appProof), "%s/duo_root_proof", directory);
+    DORootChildSave(appProof, text, length);
+    DORootChildSave("/private/var/mobile/Library/Logs/duo_root_proof", text, length);
+    return 0;
 }
 
 int main(int argc, char * argv[]) {
-    if (argc >= 2 && !strcmp(argv[1], "-root-child-autorun")) {
-        return DOWriteRootChildProof();
+    // The proof child is recognised by its environment, not only by argv, so
+    // a marker survives even if the arguments were mangled on the way in.
+    if (getenv("DUO_ROOT_PROOF_DIR")) {
+        return DOWriteRootChildProof(argc, argv);
     }
     if (argc >= 3) {
         if (!strcmp(argv[1], "trollstore")) {
