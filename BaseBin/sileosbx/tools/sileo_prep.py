@@ -285,7 +285,22 @@ def deb_files(deb_path, wanted, workdir):
 
 # ---------------------------------------------------------------- Mach-O
 
+def macho_thin(data, cputype=0x0100000C):
+    """The arm64 slice of a thin or fat (universal) little-endian Mach-O."""
+    if len(data) < 4:
+        raise SystemExit("sileo_prep: truncated Mach-O")
+    if struct.unpack_from(">I", data, 0)[0] == 0xCAFEBABE:  # universal, big-endian header
+        count = struct.unpack_from(">I", data, 4)[0]
+        for i in range(count):
+            ctype, csub, offset, size, _align = struct.unpack_from(">IIIII", data, 8 + 20 * i)
+            if ctype == cputype:
+                return data[offset:offset + size]
+        raise SystemExit("sileo_prep: the fat Mach-O has no arm64 slice")
+    return data
+
+
 def macho_info(data):
+    data = macho_thin(data)
     magic, cputype, cpusub, filetype, ncmds, sizeofcmds, flags, _ = struct.unpack_from("<8I", data, 0)
     if magic != MH_MAGIC_64:
         raise SystemExit("sileo_prep: not a thin 64-bit Mach-O (magic 0x%x)" % magic)
@@ -360,7 +375,12 @@ def macho_delete_rpaths(data, names):
 def is_macho(path):
     try:
         with open(path, "rb") as f:
-            return struct.unpack("<I", f.read(4))[0] == MH_MAGIC_64
+            head = f.read(8)
+        if len(head) < 4:
+            return False
+        if struct.unpack_from(">I", head, 0)[0] == 0xCAFEBABE:
+            return True  # universal
+        return struct.unpack("<I", head[:4])[0] == MH_MAGIC_64
     except (OSError, struct.error):
         return False
 
@@ -480,6 +500,8 @@ def main():
         exe = os.path.join(app, SILEO["executable"])
         with open(exe, "rb") as f:
             data = bytearray(f.read())
+        if data[:4] != b"\xcf\xfa\xed\xfe":
+            raise SystemExit("sileo_prep: the Sileo executable is not a thin little-endian Mach-O; the patcher handles thin files only")
         before = macho_info(bytes(data))
         if before["cputype"] != 0x0100000C:
             raise SystemExit("sileo_prep: Sileo is not arm64 (cputype 0x%x); the injector's arm64e slice is not enough" % before["cputype"])
