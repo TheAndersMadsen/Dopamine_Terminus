@@ -12,6 +12,7 @@
 
 #import <dlfcn.h>
 #import <mach-o/loader.h>
+#import <mach-o/dyld.h>
 #import <stdint.h>
 #import <string.h>
 #import <sys/sysctl.h>
@@ -42,6 +43,7 @@ enum {
     DOTerminusLaunchdRootProof = 2,
     DOTerminusLaunchdSandboxToken = 3,
     DOTerminusLaunchdAGXRingProbe = 9,
+    DOTerminusLaunchdDumpContainerInit = 10,
 };
 
 static NSString *const DOTerminusLaunchdScriptName = @"duo_root_script.sh";
@@ -95,7 +97,34 @@ static BOOL DOTerminusRunAGXRingProbe(krw_log_block_t logger, NSError **error) {
     return passed;
 }
 
+// Every raw launchd-spawned child on 27.2.1 aborts in libSystem's
+// _container_init ("could not create xpc_pipe"), with or without a persona,
+// for an app binary and for a bare C binary alike. Rather than guess at the
+// condition, dump the exact code from this process (both libraries are already
+// mapped here). No launchd session, no kernel access: this cannot hang the Duo.
+static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
+    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    int found = 0;
+    for (uint32_t index = 0; index < _dyld_image_count(); ++index) {
+        const char *name = _dyld_get_image_name(index);
+        if (!name) continue;
+        const char *leaf = strrchr(name, '/');
+        leaf = leaf ? leaf + 1 : name;
+        if (strcmp(leaf, "libsystem_containermanager.dylib") != 0 && strcmp(leaf, "libSystem.B.dylib") != 0) continue;
+        const void *base = _dyld_get_image_header(index);
+        size_t length = 0x60000;   // covers the whole __TEXT of these small libraries
+        NSString *out = [documents stringByAppendingPathComponent:[NSString stringWithFormat:@"dump-%s.bin", leaf]];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        [fm createFileAtPath:out contents:[NSData dataWithBytes:base length:length] attributes:nil];
+        logger([NSString stringWithFormat:@"dumped %s base=%p %zu bytes -> %@", leaf, base, length, out.lastPathComponent]);
+        found++;
+    }
+    logger([NSString stringWithFormat:@"container-init dump: %d libraries", found]);
+}
+
 static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, NSError **error) {
+    if (mode == DOTerminusLaunchdDumpContainerInit) { DOTerminusDumpContainerInit(logger); return YES; }
+
     if (mode == DOTerminusLaunchdAGXRingProbe) return DOTerminusRunAGXRingProbe(logger, error);
     RCDuoLaunchdOptions options;
     memset(&options, 0, sizeof(options));
@@ -323,7 +352,8 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-dryrun-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-autorun"] ||
-                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"];
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-dump-container-init"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -859,6 +889,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     else if ([arguments containsObject:@"-snow-autorun"]) { mode = 3; name = @"snow demo"; }
                     else if ([arguments containsObject:@"-launchd-dryrun-autorun"]) { launchd = YES; mode = DOTerminusLaunchdDryRun; }
                     else if ([arguments containsObject:@"-launchd-getpid-autorun"]) { launchd = YES; mode = DOTerminusLaunchdGetPID; }
+                     else if ([arguments containsObject:@"-duo-dump-container-init"]) { launchd = YES; mode = DOTerminusLaunchdDumpContainerInit; }
                      else if ([arguments containsObject:@"-agx-ring-probe-autorun"]) { launchd = YES; mode = DOTerminusLaunchdAGXRingProbe; }
                     else if ([arguments containsObject:@"-launchd-token-autorun"]) { launchd = YES; mode = DOTerminusLaunchdSandboxToken; }
                     else if ([arguments containsObject:@"-launchd-autorun"]) { launchd = YES; mode = DOTerminusLaunchdRootProof; }
@@ -1148,6 +1179,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     case DOTerminusLaunchdRootProof: return @"root proof";
     case DOTerminusLaunchdSandboxToken: return @"sandbox token";
     case DOTerminusLaunchdAGXRingProbe: return @"AGX ring probe (read-only)";
+    case DOTerminusLaunchdDumpContainerInit: return @"dump container-init code";
     default: return @"unknown";
     }
 }
