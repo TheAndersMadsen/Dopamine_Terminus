@@ -137,6 +137,23 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
         logger([NSString stringWithFormat:@"symbols %s: %lu function boundaries", leaf, (unsigned long)[map componentsSeparatedByString:@"\n"].count - 1]);
     }
     logger([NSString stringWithFormat:@"container-init dump: %d libraries", found]);
+    // The userspace side of the spawn problem lives in launchd, containermanagerd,
+    // amfid and sandboxd. Copy the real binaries next to the dumps for offline
+    // analysis (they are world-readable system files).
+    NSFileManager *fmCopy = NSFileManager.defaultManager;
+    for (NSString *source in @[@"/sbin/launchd", @"/usr/libexec/containermanagerd", @"/usr/libexec/amfid",
+                               @"/usr/libexec/sandboxd", @"/usr/libexec/trustd"]) {
+        NSString *destination = [documents stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"sysbin-%@", source.lastPathComponent]];
+        [fmCopy removeItemAtPath:destination error:nil];
+        NSError *copyError = nil;
+        if ([fmCopy copyItemAtPath:source toPath:destination error:&copyError]) {
+            unsigned long long size = [[fmCopy attributesOfItemAtPath:destination error:nil][NSFileSize] unsignedLongLongValue];
+            logger([NSString stringWithFormat:@"copied %@ (%llu bytes)", source, size]);
+        } else {
+            logger([NSString stringWithFormat:@"copy %@ failed: %@", source, copyError.localizedDescription ?: @"?"]];
+        }
+    }
 
     // The containerize/skip decision is computed by a call out of
     // libsystem_containermanager (its 0x20b74 bl). Resolve the callees by name
