@@ -449,6 +449,65 @@ static void test_server(const char *supervisor)
     jbs_buf_str(&b, "");
     CHECK(rpc(fd, JBSUP_MSG_EXEC, &b, NULL, &rt) != JBSUP_OK, "direct missing refused");
     jbs_buf_free(&b);
+    /* direct exec with a working directory: the child runs there, and the
+     * supervisor's own directory is put back afterwards. iOS has no spawn
+     * file action for this (exec_direct moves the process instead), so the
+     * behaviour is pinned here on the host. */
+    char real[1024], here[1024];
+    if (realpath(g_fix, real) && getcwd(here, sizeof(here))) {
+        for (int i = 0; i < 2; i++) {
+            const char *want = i == 0 ? real : here; /* 0: child in the fixtures dir, 1: supervisor's own dir restored */
+            jbs_buf_init(&b, 256);
+            jbs_buf_u32(&b, JBSUP_EXEC_DIRECT | JBSUP_EXEC_CAPTURE);
+            jbs_buf_u32(&b, 1);
+            jbs_buf_str(&b, "/bin/pwd");
+            jbs_buf_u32(&b, 0);
+            jbs_buf_str(&b, i == 0 ? g_fix : "");
+            rep.data = NULL;
+            CHECK(rpc(fd, JBSUP_MSG_EXEC, &b, &rep, &rt) == JBSUP_OK && rt == JBSUP_MSG_EXEC, "direct with cwd #%d", i);
+            jbs_buf_free(&b);
+            r.p = rep.data;
+            r.len = rep.len;
+            r.off = 0;
+            int32_t dpid = jbs_r_s32(&r);
+            (void)jbs_r_u8(&r);
+            free(rep.data);
+            CHECK(dpid > 1, "direct with cwd #%d spawned (pid %d)", i, dpid);
+            if (i == 0) {
+                /* Let /bin/pwd exit, then make the server loop iterate once: its
+                 * job sweep now reaps the child before WAIT can. That is the path
+                 * that used to lose the captured output (see jobs_sweep). */
+                msleep(300);
+                CHECK(rpc(fd, JBSUP_MSG_HELLO, NULL, NULL, &rt) == JBSUP_OK, "loop pass before WAIT");
+            }
+            jbs_buf_init(&b, 32);
+            jbs_buf_s32(&b, dpid);
+            jbs_buf_u32(&b, 10000);
+            rep.data = NULL;
+            CHECK(rpc(fd, JBSUP_MSG_WAIT, &b, &rep, &rt) == JBSUP_OK, "wait direct with cwd #%d", i);
+            jbs_buf_free(&b);
+            r.p = rep.data;
+            r.len = rep.len;
+            r.off = 0;
+            uint32_t eerr = jbs_r_u32(&r);
+            int32_t wst = jbs_r_s32(&r);
+            (void)jbs_r_u8(&r);
+            uint32_t n = 0;
+            const uint8_t *d = NULL;
+            CHECK(jbs_r_blob(&r, &d, &n) == 0 && n == strlen(want) + 1 && !memcmp(d, want, strlen(want)) && d[n - 1] == '\n',
+                  "direct with cwd #%d ran in %s (errno=%u ws=%d, got '%.*s')", i, want, eerr, wst, (int)n, d ? (const char *)d : "");
+            free(rep.data);
+        }
+        /* a working directory that does not exist is refused before anything is spawned */
+        jbs_buf_init(&b, 256);
+        jbs_buf_u32(&b, JBSUP_EXEC_DIRECT | JBSUP_EXEC_CAPTURE);
+        jbs_buf_u32(&b, 1);
+        jbs_buf_str(&b, "/bin/pwd");
+        jbs_buf_u32(&b, 0);
+        jbs_buf_str(&b, "/nonexistent/dir");
+        CHECK(rpc(fd, JBSUP_MSG_EXEC, &b, NULL, &rt) == JBSUP_E_EXEC_FAILED, "direct with a missing cwd refused");
+        jbs_buf_free(&b);
+    }
     /* wait for an unknown pid */
     jbs_buf_init(&b, 32);
     jbs_buf_s32(&b, 999999);

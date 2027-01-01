@@ -19,7 +19,8 @@ $(HOSTDIR)/duosupervisor: $(SRC) $(wildcard src/*.h) | $(HOSTDIR)
 $(HOSTDIR)/test_supervisor: tests/test_supervisor.c $(LIBSRC) $(wildcard src/*.h) | $(HOSTDIR)
 	$(CC) $(CFLAGS) -Itests -o $@ tests/test_supervisor.c $(LIBSRC) -lpthread
 
-test: $(HOSTDIR)/test_supervisor $(HOSTDIR)/fixtures/good.tar
+# test runs the external server binary too, so it must be rebuilt with the sources
+test: $(HOSTDIR)/test_supervisor $(HOSTDIR)/duosupervisor $(HOSTDIR)/fixtures/good.tar
 	timeout 120 ./$(HOSTDIR)/test_supervisor ./$(HOSTDIR)/duosupervisor ./$(HOSTDIR)/fixtures
 
 $(HOSTDIR)/fixtures/good.tar: tests/make_fixture.py | $(HOSTDIR)

@@ -99,18 +99,45 @@ static int exec_direct(char *const argv[], char *const envp[], const exec_io *io
         if (io->err_fd >= 0) r = posix_spawn_file_actions_adddup2(&fa, io->err_fd, 2);
         else r = posix_spawn_file_actions_adddup2(&fa, 1, 2);
     }
-    if (!r && io->cwd) r = posix_spawn_file_actions_addchdir_np(&fa, io->cwd);
+    /* Working directory. iOS has no posix_spawn_file_actions_addchdir_np (the
+     * SDK marks it unavailable; it exists on macOS 10.15+ and glibc 2.29+
+     * only), so the child gets it the one portable way: this process changes
+     * its own directory for the duration of posix_spawn, which the child
+     * inherits, and puts it back before anything else happens. That is safe
+     * here: the server runs one request at a time and the watch thread uses
+     * no relative path. A directory that cannot be saved or entered is
+     * reported before anything is spawned. */
+    int saved_cwd = -1, dir_failed = 0;
+    if (!r && io->cwd) {
+        saved_cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (saved_cwd < 0) {
+            dir_failed = 1;
+            r = errno ? errno : ENOENT;
+        } else if (chdir(io->cwd) != 0) {
+            dir_failed = 1;
+            r = errno ? errno : ENOENT;
+            close(saved_cwd);
+            saved_cwd = -1;
+        }
+    }
     if (!r) {
         pid_t p = 0;
         r = posix_spawn(&p, argv[0], &fa, &attr, argv, envp);
         if (r == 0) *pid = p;
     }
+    if (saved_cwd >= 0) {
+        fchdir(saved_cwd);
+        close(saved_cwd);
+    }
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&fa);
     if (r) {
         *errnop = r;
-        if (err && errsz) snprintf(err, errsz, "posix_spawn %s failed: %s", argv[0], strerror(r));
-        return r == EPERM ? JBSUP_E_NOT_LAUNCHD_PARENT : JBSUP_E_EXEC_FAILED;
+        if (err && errsz) {
+            if (dir_failed) snprintf(err, errsz, "cannot enter working directory %s: %s", io->cwd, strerror(r));
+            else snprintf(err, errsz, "posix_spawn %s failed: %s", argv[0], strerror(r));
+        }
+        return (r == EPERM && !dir_failed) ? JBSUP_E_NOT_LAUNCHD_PARENT : JBSUP_E_EXEC_FAILED;
     }
     return 0;
 }

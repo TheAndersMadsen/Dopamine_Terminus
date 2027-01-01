@@ -203,6 +203,31 @@ static void job_free(job_t *j)
     j->used = 0;
 }
 
+/* Collects what a finished DIRECT/ORPHAN child left in its capture pipes.
+ * Must run for every path that marks such a job done: the output lives only
+ * in these pipes, and job_free closes them. exec_drain bounds itself (5 s per
+ * pipe), so a grandchild that keeps the write end open cannot hang us. */
+static void job_drain_capture(job_t *j)
+{
+    if (j->out_fd < 0) return;
+    exec_capture o1, o2;
+    exec_drain(j->out_fd, &o1, 5000);
+    j->out_fd = -1;
+    exec_drain(j->err_fd, &o2, 5000);
+    j->err_fd = -1;
+    j->cap.data = o1.data;
+    j->cap.len = o1.len;
+    if (o2.len) {
+        uint8_t *p = realloc(j->cap.data, j->cap.len + o2.len);
+        if (p) {
+            j->cap.data = p;
+            memcpy(j->cap.data + j->cap.len, o2.data, o2.len);
+            j->cap.len += o2.len;
+        }
+    }
+    free(o2.data);
+}
+
 /* Reaps exited children so that WAIT and the status sweep are cheap. */
 static void jobs_sweep(void)
 {
@@ -215,6 +240,11 @@ static void jobs_sweep(void)
             j->done = 1;
             j->status = st;
             j->status_known = 1;
+            /* A DIRECT child's captured output would be lost here: wait_job
+             * returns early for a job that is already done. Found by the
+             * "direct with cwd" host test, which was the first to ask for
+             * DIRECT + CAPTURE + WAIT. */
+            job_drain_capture(j);
             if (j->route == ROUTE_SHIM && j->shim.go_w < 0) {
                 /* the exec outcome is final; close what is left */
                 int ws, to, ee, ed;
@@ -278,24 +308,7 @@ static int wait_job(job_t *j, int timeout_ms, int *status, int *known, int *time
     j->done = 1;
     j->status = *status;
     j->status_known = *known;
-    if (j->out_fd >= 0) {
-        exec_capture o1, o2;
-        exec_drain(j->out_fd, &o1, 5000);
-        j->out_fd = -1;
-        exec_drain(j->err_fd, &o2, 5000);
-        j->err_fd = -1;
-        j->cap.data = o1.data;
-        j->cap.len = o1.len;
-        if (o2.len) {
-            uint8_t *p = realloc(j->cap.data, j->cap.len + o2.len);
-            if (p) {
-                j->cap.data = p;
-                memcpy(j->cap.data + j->cap.len, o2.data, o2.len);
-                j->cap.len += o2.len;
-            }
-        }
-        free(o2.data);
-    }
+    job_drain_capture(j);
     return 0;
 }
 
