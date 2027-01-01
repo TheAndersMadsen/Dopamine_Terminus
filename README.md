@@ -170,6 +170,8 @@ RC DUO LAUNCHD TRAP exception=12 pc=0x… (libsystem_malloc.dylib:…+0x…) lr=
 RC DUO LAUNCHD REVALIDATE phase=post-trap present=1 ctid=0x… tro=replaced-by-install result=ok
 
 RC DUO LAUNCHD RESULT function=getpid value=1 expected=1
+RC DUO LAUNCHD PTR label=launchd:unlink tagged=0x0e000073bc34c000 untagged=0x000073bc34c000 tag=0x0e form=tagged
+RC DUO LAUNCHD BUFFER label=launchd:unlink method=malloc tagged=0x0e… untagged=0x… tag=0x0e size=0x240 mapping=[0x…,0x…) map_tag=0x00 protection=0x3 alias=1 visited=… result=ok
 RC DUO LAUNCHD UNLINK path=/private/var/mobile/Library/Logs/duo_root_proof ret=-1
 RC ROOT SPAWN persona=0 persona_uid=0 persona_gid=0
 RC ROOT SPAWN path=/bin/sh flags=0x4 ret=0
@@ -179,6 +181,31 @@ RC DUO LAUNCHD HANDLER cleared=1 …
 RC DUO LAUNCHD PASS pid=1 thread=0x… requests=3 …
 launchd root proof: PASS local_copy=1 uid0_in_copy=1 access=0 size=… marker_access=0
 ```
+
+Before the thread is chosen, every session also prints the map layout it will use to
+validate remote buffers (`RC DUO LAUNCHD MAPPROBE kind=stack|mmap|malloc|code …`,
+`RC DUO LAUNCHD MAPLAYOUT … result=ok`, `RC DUO LAUNCHD MAP launchd_map=0x… entries=N …`).
+
+**Tagged remote pointers.** On the Duo (24B91034) the pointer `malloc` returns inside
+launchd carries a tag in bits 59–56 (`0x0e000073bc34c000` on one allocation,
+`0x0b000073bc34c280` on another): the ARM MTE pointer form. `libsystem_malloc` of this
+build writes it — its `__text` holds 187 MTE instructions, and every allocation ends in
+`ldg / gmi / irg` (read the block's tag, add it to an exclusion mask `0xaaab` for an even
+block index or `0xd555` for an odd one, draw a random allowed tag) followed by `stg`/`st2g`,
+which tag the memory itself. It is Apple's xzone allocator scheme: the tag is random within
+its parity class, `0x0` and `0xf` are never used, and no tag value is special-cased. Because
+the memory is tagged, the value exactly as returned is the only safe one inside launchd, so
+every call made there keeps it. The engine never touches a remote buffer from the kernel
+side (all writes are remote `setjmp` spills), so the untagged address (`& 0x00ffffffffffffff`)
+has one purpose: launchd's own `vm_map` must show it as writable malloc memory before the
+first spill. The `vm_map` layout (`task->map` +0x28, list header, `vm_map_entry`) is taken
+from XNU-12377 and confirmed read-only on this app's own map first (stack, `mmap`, `malloc`
+and shared-cache probes must all come out with their known protections); a session with
+requests stops before arming if that fails. launchd's map is walked once per mapping and
+later buffers inside a proven mapping are accepted from that. Should `malloc`'s value ever
+be refused, an anonymous `mmap` inside launchd is tried and proven the same way. Every
+pointer returned inside launchd is logged as `RC DUO LAUNCHD PTR … tagged=… untagged=… tag=…
+form=plain|tagged`, every buffer as `RC DUO LAUNCHD BUFFER … method=malloc|mmap … result=ok`.
 
 ### Failure signatures
 
@@ -202,6 +229,11 @@ Every failed session prints `RC DUO LAUNCHD ABORT cause=…` first and ends with
 | `RC DUO LAUNCHD CHILD ambiguous matches` | Another process with the same image name appeared as a launchd child in the same window. The child runs; its pid is unknown. |
 | `final restore was rejected` | The kernel refused the state reply. Keep the app open, reboot. |
 | `RC DUO LAUNCHD ACTIVE_OFFSETS … valid=0` | odiecay's active-thread offsets did not validate on this kernel (first Duo run). The active-worker policy then falls back to the oldest worker; `stable` does not need them. |
+| `launchd:<request>: malloc returned 0x0e000073bc34c000` / `0x0b000073bc34c280` | Duo runs of 2027-01-01 (`ad102e0`): the engine's own check refused the MTE-tagged pointer. The `malloc` had run; nothing was written; state restored and handler cleared (`reboot_required=0`). Fixed: tagged pointers are accepted and proven against launchd's map. |
+| `launchd:<request>: launchd returned 0x…, which is not a 39-bit user address with an optional top-byte tag` | The value is 0, above the 39-bit space, not 16-byte aligned, or has bits set between bit 39 and the tag byte. Nothing was written into launchd. |
+| `task+0x28 does not hold this app's vm_map (…)` / `no vm_map_entry layout (… probes) explains this app's own mappings` / `launchd's task+0x28 is not a user map like this app's` | The map layout could not be confirmed on this build (read-only checks on this app's own map). With requests the session stops before arming; a `getpid`-only session continues and only reports it. |
+| `launchd:<request>: 0x… is not mapped` / `mapping […,…) offers protection 0x…, needed 0x3` / `lies in a mapping tagged N, not in malloc memory` / `mapping […] carries top byte 0x…, the returned pointer 0x… has 0x…` | `malloc` in launchd returned something its own map does not show as writable malloc memory. The buffer is not used; the session ends cleanly. |
+| `launchd:<request>: the map changed during the walk` / `entry … is malformed` / `the entry list is longer than its count` | launchd's map was inconsistent while it was read (it is not parked until the trap). A changed map is walked again twice; the session stops if it never settles. |
 | Kernel panic, MTE/tag fault, during `RC DUO LAUNCHD THREAD index=…` | A transient launchd worker exited while its fields were being read; its slot is reused with a new tag. Reboot and use `-launchd-thread-policy=main`. |
 
 ### For a supervisor, not only a script
