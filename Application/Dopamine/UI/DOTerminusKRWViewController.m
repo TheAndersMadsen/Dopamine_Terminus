@@ -215,8 +215,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
         logger(@"launchd root proof: clearing stale proof files, then posix_spawn /bin/sh -c <script> from launchd");
     }
     BOOL spawned = krw_duo_launchd_session(requests, 3, &options, logger, error);
-    logger([NSString stringWithFormat:@"launchd root proof: spawn pid=%d posix_spawn=%d",
-            requests[2].pid, requests[2].status]);
+    logger([NSString stringWithFormat:
+        @"launchd root proof: posix_spawn=%d (the pid cell stays in launchd's buffer and is not read back)",
+        requests[2].status]);
     if (!spawned || requests[2].status != 0) return NO;
     logger(@"launchd root proof: waiting for the proof");
 
