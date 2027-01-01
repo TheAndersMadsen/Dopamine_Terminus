@@ -92,6 +92,105 @@ Duo layout, performs the SpringBoard `getpid` RemoteCall, runs `krw_deinit`,
 and exits `0` only when every stage succeeds. Progress is logged to
 `Documents/terminus_autorun.log` and to the launch console.
 
+## Root via launchd (pid 1)
+
+The KRW Lab has four more actions. They use the same RemoteCall engine but
+target **launchd**, which is uid 0 and unsandboxed, so a `posix_spawn`
+executed inside it creates a root, unsandboxed child whose parent is pid 1.
+On iOS 27.2.1 the Sandbox exec hook only lets an untrusted (ad-hoc or
+development-signed) image run when the new process' `p_ppid` is 1, so this is
+also the only way to start any such binary in Developer Mode. The launchd
+mechanics are ported from [`odiecay/terminus-probe`](https://github.com/odiecay/terminus-probe)
+(`8cee2f0`, `f51c077`, `2e00334`): a `bootstrap_look_up` "poke" keeps launchd
+busy, a busy non-main worker thread is preferred over its main thread, a
+worker that exits takes the handler with it, and root helpers get a persona
+override.
+
+| Action | What it does | Writes to the kernel? |
+|---|---|---|
+| **launchd dry-run (resolve only)** | Resolves pid 1 through the PID hash, proves it is launchd (`p_pid` field and name), lists its threads, translates every shared-cache function into launchd's slide, resolves launchd's children list, prints every address. | No |
+| **RC: launchd getpid** | Parks a launchd thread with the guard exception, calls `getpid` inside launchd and requires the answer `1`, restores everything. | Same fields as the SpringBoard `getpid` |
+| **Root via launchd (posix_spawn)** | Removes stale proof files inside launchd, runs `posix_spawn("/bin/sh", {"sh","-c",script})` from launchd with persona 99 / uid 0 / gid 0, then verifies the proof through launchd and from the app. | Same, one more session |
+| **Sandbox token (launchd-issued)** | Runs `sandbox_extension_issue_file("com.apple.app-sandbox.read-write", "/")` inside launchd, writes the token into the app container and consumes it in the app (`sandbox_extension_consume`). | Same, one session |
+
+The proof script is `Documents/duo_root_script.sh` (written on first run,
+edit freely, under 3000 bytes; `@@APP_DOCUMENTS@@` is replaced with the
+app's Documents directory). By default it writes
+`/private/var/mobile/Library/Logs/duo_root_proof` (mode 0666) and
+`/var/mobile/duo_root_marker`, and copies the proof into the app's
+Documents directory, which is the only copy the sandboxed app can read
+before a token is consumed.
+
+**Run them in this order, and reboot the device before each one.** A session
+that fails half-way can leave launchd's thread parked or pointing at this
+app's exception port; the engine then refuses further RemoteCalls and logs
+`reboot_required=1`. Nothing is persistent: a reboot returns the phone to
+stock iOS.
+
+Headless:
+
+```sh
+xcrun devicectl device process launch --device <UDID> --terminate-existing --console --timeout 240 \
+  com.opa334.Dopamine -- -launchd-dryrun-autorun    # resolve only, exit 0 = layout understood
+xcrun devicectl device process launch --device <UDID> --terminate-existing --console --timeout 240 \
+  com.opa334.Dopamine -- -launchd-getpid-autorun    # one getpid inside launchd
+xcrun devicectl device process launch --device <UDID> --terminate-existing --console --timeout 240 \
+  com.opa334.Dopamine -- -launchd-autorun           # root proof
+xcrun devicectl device process launch --device <UDID> --terminate-existing --console --timeout 240 \
+  com.opa334.Dopamine -- -launchd-token-autorun     # launchd-issued sandbox token
+```
+
+Each runs `krw_init`, resolves the layout, performs the action, runs
+`krw_deinit` and exits `0` only when everything succeeded.
+
+### Expected log lines (root proof)
+
+```
+RC DUO LAUNCHD TARGET pid=1 proc=0x… task=0x… thread=0x… … threads=N self_slide=0x… target_slide=0x… getpid=0x… posix_spawn=0x…
+RC DUO LAUNCHD HANDLER actions=0x… ports_clear=1 stale_provenance=0
+RC DUO LAUNCHD CHILDREN p_sibling=+0x… p_children=+0x… p_ppid=+0x20
+RC DUO ARM COMPLETE helper_result=0x0 mode=queued-worker …
+RC DUO LAUNCHD TRAP exception=10 pc=0x… flags=… 
+RC DUO LAUNCHD RESULT function=getpid value=1 expected=1
+RC DUO LAUNCHD UNLINK path=/private/var/mobile/Library/Logs/duo_root_proof ret=-1
+RC ROOT SPAWN persona=0 persona_uid=0 persona_gid=0
+RC ROOT SPAWN path=/bin/sh flags=0x4 ret=0
+RC DUO LAUNCHD CHILD new proc=0x… pid=… name_match=1
+RC DUO LAUNCHD RESTORE verified=1 repeat_exception=0
+RC DUO LAUNCHD HANDLER cleared=1 …
+RC DUO LAUNCHD PASS pid=1 thread=0x… requests=3 …
+launchd root proof: PASS local_copy=1 uid0_in_copy=1 access=0 size=… marker_access=0
+```
+
+### Failure signatures
+
+| Log line | Meaning |
+|---|---|
+| `launchd did not take the guard trap within … ms (… pokes)` | The chosen thread never returned to user mode with the AST. launchd is left untouched by the call itself; reboot before the next run. |
+| `first trap was not the injected EXC_GUARD` | Another exception arrived first; the state is put back unchanged. |
+| `launchd did not deliver canonical NO_PTRAUTH state` | The kernel signed the state; nothing is dispatched and the state is put back. |
+| `RC ROOT SPAWN … ret=1` / `ret=2` | `posix_spawn` returned `EPERM` / `ENOENT`. `EPERM` with "only launchd is allowed to spawn untrusted binaries" in the kernel log means the image is not platform and the spawner was not trusted; `ENOENT` is a wrong path. |
+| `AMFI: … bailing out because of restricted entitlements` in the kernel log | The spawned binary claims entitlements it cannot validate (the stock Procursus payload does). Re-sign it with empty entitlements. |
+| `RC DUO CLEANUP target_handler_retained=1 … reboot_required=1` | The null-port rotation did not complete; this app must stay open until the reboot. |
+| `RC DUO CLEANUP target_quarantined=1 reason=not-parked ast_armed=1` | The AST was armed but no trap was seen; the arm words were restored, the port stays until reboot. |
+| `launchd's children list cannot be resolved` / `p_sibling was not found` | This app is not a direct child of launchd (a wrapper launched it); spawns still work but the pid is not reported and suspended children cannot be resumed. |
+| kernel panic with an MTE/tag fault during `RC DUO LAUNCHD THREAD index=…` | A launchd worker exited while its fields were being read. Use the main-thread policy or retry after a reboot. |
+
+### For a supervisor, not only a script
+
+`krw_duo_launchd_session()` in `Exploits/terminus/rc/remotecall/duo_milestone.h`
+takes a list of requests (`posix_spawn` with flags for
+`POSIX_SPAWN_START_SUSPENDED`, a new process group and the persona override,
+optional `sandbox_spawnattrs`, `access`, file size, `unlink`, and
+launchd-issued sandbox tokens) and runs them in one parked session, so a
+future supervisor can be started by path, argv and envp. A supervisor that
+must start untrusted grandchildren itself has two options on this build: be
+blessed through `_zalloc_ro_mut` (needs a kernel call), or fork, let the child
+wait, have the KRW owner set the child's `p_ppid` to 1 with
+`krw_duo_patch_proc_ppid()`, and only then exec (see
+`notes/swarm/B9-unsigned-exec.md` §5.3). Signing: empty entitlements, ad-hoc
+or one Apple Development identity.
+
 ## Credits
 
 - **opa334** and the Dopamine team — [Dopamine](https://github.com/opa334/Dopamine)
