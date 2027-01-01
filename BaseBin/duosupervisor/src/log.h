@@ -18,3 +18,6 @@ void log_tail(jbs_buf *out, unsigned lines);
 }
 #endif
 #endif /* JBSUP_LOG_H */
+
+/* Raw fallback sink, set before anything can fail (see log.c). */
+void log_set_early_fd(int fd);

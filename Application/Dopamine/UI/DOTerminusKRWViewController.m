@@ -957,6 +957,14 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     if ([arguments containsObject:@"-duo-jb-dryrun-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakDryRun; }
                     else if ([arguments containsObject:@"-duo-jb-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakFullFlow; }
                     if (launchd) name = [@"launchd " stringByAppendingString:[self launchdModeName:mode]];
+                    // 23:09 run: the KRW-ready callback fired twice in one process and
+                    // the flow ran a second time into a quarantined engine state.
+                    static BOOL sAutorunDispatched = NO;
+                    if (sAutorunDispatched) {
+                        [self appendLog:@"[autorun] a second KRW-ready callback arrived; ignoring it (one autorun per process)"];
+                        return;
+                    }
+                    sAutorunDispatched = YES;
                     if (duoJailbreak) name = [NSString stringWithFormat:@"Duo jailbreak %@", [self duoJailbreakModeName:mode]];
                     [self appendLog:[NSString stringWithFormat:@"[autorun] KRW ready; running RemoteCall %@", name]];
                     void (^finish)(BOOL) = ^(BOOL rcOK) {

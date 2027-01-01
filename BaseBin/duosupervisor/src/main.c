@@ -116,6 +116,23 @@ static void usage(FILE *f)
 
 int main(int argc, char **argv)
 {
+    /* The very first thing: open the raw early log, so every later failure is
+     * visible even when the main log cannot be opened (sandbox denial). */
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (!strcmp(argv[i], "--early-log")) {
+            int fd = open(argv[i + 1], O_WRONLY | O_CREAT | O_APPEND, 0666);
+            log_set_early_fd(fd);
+            if (fd >= 0) {
+                char line[256];
+                int n = snprintf(line, sizeof(line), "early log: pid=%d ppid=%d uid=%d euid=%d\n",
+                                 getpid(), getppid(), getuid(), geteuid());
+                ssize_t ignored = write(fd, line, (size_t)(n > 0 ? n : 0));
+                (void)ignored;
+            }
+            break;
+        }
+    }
+
     jbsup_config cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.root = kDefaultRoot;
@@ -152,6 +169,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--token-file") && i + 1 < argc) token_file = argv[++i];
         else if (!strcmp(a, "--extensions-file") && i + 1 < argc) extensions_file = argv[++i];
         else if (!strcmp(a, "--app-selfcheck")) app_selfcheck = 1;
+        else if (!strcmp(a, "--early-log") && i + 1 < argc) { i++; }   /* consumed before parsing, below */
         else if (!strcmp(a, "--pid-file") && i + 1 < argc) cfg.pid_file = argv[++i];
         else if (!strcmp(a, "--log") && i + 1 < argc) cfg.log_path = argv[++i];
         else if (!strcmp(a, "--allow-uids") && i + 1 < argc) cfg.allow_uids = argv[++i];
@@ -177,7 +195,11 @@ int main(int argc, char **argv)
     g_socket_jb = cfg.socket_jb_path;
 
     int root = getuid() == 0 && geteuid() == 0;
-    log_init(cfg.log_path, foreground);
+    if (log_init(cfg.log_path, foreground) != 0) {
+        int saved = errno;
+        log_line("log_init %s FAILED errno=%d (%s) -- lines go to the early log only", cfg.log_path ? cfg.log_path : "(none)",
+                 saved, strerror(saved));
+    }
     log_line("duosupervisor %u starting: uid=%d euid=%d ppid=%d", JBSUP_VERSION, (int)getuid(), (int)geteuid(),
              (int)getppid());
 

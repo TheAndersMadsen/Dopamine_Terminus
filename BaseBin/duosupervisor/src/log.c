@@ -18,6 +18,16 @@ static struct {
     pthread_mutex_t mu;
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER };
 
+// Fallback sink for the lines logged before (or because) the main log could not
+// be opened: a raw, unbuffered fd supplied on the command line. Without it a
+// sandbox denial at the first file access made the supervisor vanish silently.
+static int g_early = -1;
+
+void log_set_early_fd(int fd)
+{
+    g_early = fd;
+}
+
 int log_init(const char *path, int to_stderr)
 {
     if (path) {
@@ -44,6 +54,11 @@ void log_line(const char *fmt, ...)
         fputs(buf, g.file);
         fputc('\n', g.file);
         fflush(g.file);
+    } else if (g_early >= 0) {
+        size_t len = strlen(buf);
+        if (len < sizeof(buf)) buf[len++] = '\n';
+        ssize_t ignored = write(g_early, buf, len);
+        (void)ignored;
     }
     if (g.to_stderr) {
         fputs(buf, stderr);
