@@ -20,6 +20,7 @@
 #import <IOKit/IOKitLib.h>
 #import <sys/utsname.h>
 #import <unistd.h>
+#import <stdlib.h>
 #import <errno.h>
 
 typedef void (^DOTerminusLogBlock)(NSString *line);
@@ -308,6 +309,22 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
         requests[2].path = executable.UTF8String;
         requests[2].argv = selfArgv;
         requests[2].envp = envp;
+        // Root child of THIS app: its identity and its container already match,
+        // which is exactly what the exec hook's kill rule checks (23:28 killed
+        // DuoSupervisor with "outside of container" when given Dopamine's
+        // container). This binary is running already, so its cs_blob is cached
+        // (K3: no amfid round trip, no deadlock). The application profile plus
+        // its own container also gives libSystem's _container_init a container.
+        // realpath, NOT Foundation's resolver: that one strips a leading
+        // /private and returns the symlink form the sandbox rules do not match.
+        char homeBuffer[1024];
+        const char *canonicalHome = realpath(NSHomeDirectory().fileSystemRepresentation, homeBuffer);
+        requests[2].sandboxProfile = "application";
+        requests[2].sandboxContainer = canonicalHome ? canonicalHome : NSHomeDirectory().fileSystemRepresentation;
+        char docBuffer[1024];
+        if (realpath(documents.fileSystemRepresentation, docBuffer)) {
+            documents = [NSString stringWithUTF8String:docBuffer];
+        }
         logger([NSString stringWithFormat:
             @"launchd root proof: no /bin/sh on this system; launchd will exec %@ -root-child-autorun (the user's script is not run)", executable]);
     } else {
