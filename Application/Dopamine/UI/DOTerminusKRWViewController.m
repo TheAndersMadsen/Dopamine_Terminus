@@ -110,7 +110,8 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
         if (!name) continue;
         const char *leaf = strrchr(name, '/');
         leaf = leaf ? leaf + 1 : name;
-        if (strcmp(leaf, "libsystem_containermanager.dylib") != 0 && strcmp(leaf, "libSystem.B.dylib") != 0) continue;
+        if (strcmp(leaf, "libsystem_containermanager.dylib") != 0 && strcmp(leaf, "libSystem.B.dylib") != 0 &&
+            strcmp(leaf, "libxpc.dylib") != 0) continue;
         const void *base = _dyld_get_image_header(index);
         size_t length = 0x60000;   // covers the whole __TEXT of these small libraries
         NSString *out = [documents stringByAppendingPathComponent:[NSString stringWithFormat:@"dump-%s.bin", leaf]];
@@ -118,6 +119,21 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
         [fm createFileAtPath:out contents:[NSData dataWithBytes:base length:length] attributes:nil];
         logger([NSString stringWithFormat:@"dumped %s base=%p %zu bytes -> %@", leaf, base, length, out.lastPathComponent]);
         found++;
+        // The dyld cache carries private symbols but our dump has none. dladdr
+        // resolves them on-device: record every symbol change at 16-byte
+        // granularity, which is a function map for the disassembly.
+        NSMutableString *map = [NSMutableString string];
+        char previous[256] = {0};
+        for (size_t off = 0; off < length; off += 16) {
+            Dl_info info = {0};
+            if (!dladdr((const void *)((uintptr_t)base + off), &info) || !info.dli_sname) continue;
+            if (strcmp(previous, info.dli_sname) == 0) continue;
+            snprintf(previous, sizeof(previous), "%s", info.dli_sname);
+            [map appendFormat:@"0x%zx %s\n", off, info.dli_sname];
+        }
+        NSString *mapOut = [documents stringByAppendingPathComponent:[NSString stringWithFormat:@"symbols-%s.txt", leaf]];
+        [fm createFileAtPath:mapOut contents:[map dataUsingEncoding:NSUTF8StringEncoding] attributes:nil];
+        logger([NSString stringWithFormat:@"symbols %s: %lu function boundaries", leaf, (unsigned long)[map componentsSeparatedByString:@"\n"].count - 1]);
     }
     logger([NSString stringWithFormat:@"container-init dump: %d libraries", found]);
 }
