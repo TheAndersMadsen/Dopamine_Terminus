@@ -14,6 +14,7 @@
 #import <stdint.h>
 #import <string.h>
 #import <sys/sysctl.h>
+#import <IOKit/IOKitLib.h>
 #import <sys/utsname.h>
 #import <unistd.h>
 
@@ -37,6 +38,7 @@ enum {
     DOTerminusLaunchdGetPID = 1,
     DOTerminusLaunchdRootProof = 2,
     DOTerminusLaunchdSandboxToken = 3,
+    DOTerminusLaunchdAGXRingProbe = 9,
 };
 
 static NSString *const DOTerminusLaunchdScriptName = @"duo_root_script.sh";
@@ -53,7 +55,35 @@ static NSError *DOTerminusLaunchdError(NSInteger code, NSString *message) {
 // action and its own verification passed.
 static NSString *const DOTerminusLaunchdPolicyPrefix = @"-launchd-thread-policy=";
 
+// Read-only: is XNU's firmware ring the one the GPU firmware publishes to?
+static BOOL DOTerminusRunAGXRingProbe(krw_log_block_t logger, NSError **error) {
+    NSDictionary *matching = IOServiceMatching("AGXAcceleratorG19P");
+    mach_port_t service = IOServiceGetMatchingService(kIOMainPortDefault, (__bridge CFDictionaryRef)matching);
+    if (service == MACH_PORT_NULL) {
+        if (error) *error = DOTerminusLaunchdError(6, @"IOServiceGetMatchingService found no AGXAcceleratorG19P");
+        return NO;
+    }
+    NSString *objectClass = CFBridgingRelease(
+        IORegistryEntryCreateCFProperty(service, CFSTR("IOObjectClass"), kCFAllocatorDefault, 0));
+    logger([NSString stringWithFormat:@"AGX ring probe: service port 0x%x class %@", service, objectClass ?: @"(none)"]);
+    // The class is checked in the registry before anything is read from the
+    // kernel object: +0x558 is a field of AGXAcceleratorG19P only.
+    if (![objectClass isEqualToString:@"AGXAcceleratorG19P"]) {
+        IOObjectRelease(service);
+        if (error) *error = DOTerminusLaunchdError(6, [NSString stringWithFormat:
+            @"the service is of class %@, not AGXAcceleratorG19P", objectClass ?: @"(none)"]);
+        return NO;
+    }
+    BOOL same = NO;
+    NSError *probeError = nil;
+    BOOL passed = krw_duo_agx_ring_probe(service, logger, &same, &probeError);
+    IOObjectRelease(service);
+    if (error && probeError) *error = probeError;
+    return passed;
+}
+
 static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, NSError **error) {
+    if (mode == DOTerminusLaunchdAGXRingProbe) return DOTerminusRunAGXRingProbe(logger, error);
     RCDuoLaunchdOptions options;
     memset(&options, 0, sizeof(options));
     // -launchd-thread-policy=stable|main|active-worker (default stable).
@@ -232,7 +262,8 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-dryrun-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-getpid-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-autorun"] ||
-                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"];
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -703,6 +734,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     else if ([arguments containsObject:@"-snow-autorun"]) { mode = 3; name = @"snow demo"; }
                     else if ([arguments containsObject:@"-launchd-dryrun-autorun"]) { launchd = YES; mode = DOTerminusLaunchdDryRun; }
                     else if ([arguments containsObject:@"-launchd-getpid-autorun"]) { launchd = YES; mode = DOTerminusLaunchdGetPID; }
+                     else if ([arguments containsObject:@"-agx-ring-probe-autorun"]) { launchd = YES; mode = DOTerminusLaunchdAGXRingProbe; }
                     else if ([arguments containsObject:@"-launchd-token-autorun"]) { launchd = YES; mode = DOTerminusLaunchdSandboxToken; }
                     else if ([arguments containsObject:@"-launchd-autorun"]) { launchd = YES; mode = DOTerminusLaunchdRootProof; }
                     if (launchd) name = [@"launchd " stringByAppendingString:[self launchdModeName:mode]];
@@ -772,6 +804,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     case DOTerminusLaunchdGetPID: return @"getpid";
     case DOTerminusLaunchdRootProof: return @"root proof";
     case DOTerminusLaunchdSandboxToken: return @"sandbox token";
+    case DOTerminusLaunchdAGXRingProbe: return @"AGX ring probe (read-only)";
     default: return @"unknown";
     }
 }
