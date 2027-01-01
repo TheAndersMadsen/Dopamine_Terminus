@@ -209,8 +209,15 @@ def fetch(url, dest, sha256):
         raise SystemExit("sileo_prep: %s is missing locally and downloading is disabled" % dest)
     log("downloading %s" % url)
     tmp = dest + ".part"
-    with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
-        shutil.copyfileobj(r, f)
+    # apt.procurs.us answers 403 to Python's default User-Agent (CI run
+    # 53204913692); send a plain client UA, and fall back to the curl binary
+    request = urllib.request.Request(url, headers={"User-Agent": "curl/8.4.0", "Accept": "*/*"})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as r, open(tmp, "wb") as f:
+            shutil.copyfileobj(r, f)
+    except OSError as error:
+        log("urllib failed (%s), trying curl" % error)
+        subprocess.run(["curl", "-fsSL", "--max-time", "180", "-A", "curl/8.4.0", "-o", tmp, url], check=True)
     got = sha256_file(tmp)
     if got != sha256:
         os.remove(tmp)
