@@ -141,19 +141,29 @@ static void DOTerminusDumpContainerInit(void (^logger)(NSString *)) {
     // The userspace side of the spawn problem lives in launchd, containermanagerd,
     // amfid and sandboxd. Copy the real binaries next to the dumps for offline
     // analysis (they are world-readable system files).
-    NSFileManager *fmCopy = NSFileManager.defaultManager;
-    for (NSString *source in @[@"/sbin/launchd", @"/usr/libexec/containermanagerd", @"/usr/libexec/amfid",
-                               @"/usr/libexec/sandboxd", @"/usr/libexec/trustd"]) {
+    // The app may not read system binaries (Sandbox denies it): launchd copies
+    // them as root (the CopyFile request kind in the engine).
+    NSArray<NSString *> *sources = @[@"/sbin/launchd", @"/usr/libexec/containermanagerd",
+                                     @"/usr/libexec/amfid", @"/usr/libexec/trustd", @"/usr/libexec/sandboxd"];
+    RCDuoLaunchdRequest copies[8];
+    memset(copies, 0, sizeof(copies));
+    RCDuoLaunchdOptions copyOptions = {0};
+    NSUInteger copyCount = 0;
+    for (NSString *source in sources) {
         NSString *destination = [documents stringByAppendingPathComponent:
             [NSString stringWithFormat:@"sysbin-%@", source.lastPathComponent]];
-        [fmCopy removeItemAtPath:destination error:nil];
-        NSError *copyError = nil;
-        if ([fmCopy copyItemAtPath:source toPath:destination error:&copyError]) {
-            unsigned long long size = [[fmCopy attributesOfItemAtPath:destination error:nil][NSFileSize] unsignedLongLongValue];
-            logger([NSString stringWithFormat:@"copied %@ (%llu bytes)", source, size]);
-        } else {
-            logger([NSString stringWithFormat:@"copy %@ failed: %@", source, copyError.localizedDescription ?: @"?"]);
-        }
+        copies[copyCount].kind = RCDuoLaunchdRequestCopyFile;
+        copies[copyCount].path = source.fileSystemRepresentation;
+        copies[copyCount].tokenOutputPath = destination.fileSystemRepresentation;
+        copyCount++;
+    }
+    NSError *copyError = nil;
+    if (!krw_duo_launchd_session(copies, copyCount, &copyOptions, logger, &copyError)) {
+        logger([NSString stringWithFormat:@"system binary copy session failed: %@",
+                copyError.localizedDescription ?: @"?"]);
+    }
+    for (NSUInteger index = 0; index < copyCount; ++index) {
+        logger([NSString stringWithFormat:@"copied %@: %d bytes", sources[index], copies[index].status]);
     }
 
     // The containerize/skip decision is computed by a call out of
