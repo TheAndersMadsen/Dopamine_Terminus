@@ -110,6 +110,9 @@ static int make_listener(const char *path)
     set_cloexec(fd);
     struct sockaddr_un un;
     memset(&un, 0, sizeof(un));
+#ifdef __APPLE__
+    un.sun_len = sizeof(un); /* Darwin sockaddr_un carries its length */
+#endif
     un.sun_family = AF_UNIX;
     if (strlen(path) >= sizeof(un.sun_path)) {
         close(fd);
@@ -919,6 +922,9 @@ static void try_callback(void)
     if (s < 0) return;
     struct sockaddr_un un;
     memset(&un, 0, sizeof(un));
+#ifdef __APPLE__
+    un.sun_len = sizeof(un); /* Darwin sockaddr_un carries its length */
+#endif
     un.sun_family = AF_UNIX;
     if (strlen(path) >= sizeof(un.sun_path)) {
         close(s);

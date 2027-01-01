@@ -577,7 +577,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     duoJBExecButton.layer.cornerRadius = 10;
     [duoJBExecButton.heightAnchor constraintEqualToConstant:44].active = YES;
     [duoJBExecButton addTarget:self action:@selector(duoJailbreakExecTapped) forControlEvents:UIControlEventTouchUpInside];
-    self.duoJailbreakExecButton = duoJailbreakExecButton;
+    self.duoJailbreakExecButton = duoJBExecButton;
     [stack addArrangedSubview:duoJBExecButton];
 
     UIButton *duoJBStatusButton = [UIButton buttonWithType:UIButtonTypeSystem];

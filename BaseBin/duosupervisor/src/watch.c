@@ -6,8 +6,11 @@
 #include <poll.h>
 #include <pthread.h>
 #include <string.h>
-#include <sys/syscall.h>
 #include <unistd.h>
+
+#ifndef __APPLE__
+#include <sys/syscall.h> /* SYS_pidfd_open, Linux only */
+#endif
 
 #ifdef __APPLE__
 #include <sys/event.h>

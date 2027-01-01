@@ -13,6 +13,10 @@ all: basebin.tar
 # for the SPTM-free Duo flow (Application/Dopamine.xcodeproj references
 # duosupervisor/duosupervisor directly) and must stay out of basebin.tar and
 # the basebin trustcache.
+# The target is PHONY on purpose: a rule named like the directory that holds
+# it and without prerequisites is "up to date" for as long as the directory
+# exists, so make never runs its recipe (CI run 53147463590 built every other
+# subproject and skipped this one).
 subprojects: ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks dopamine duosupervisor
 
 ChOma: .build .include
@@ -135,4 +139,4 @@ clean:
 	@rm -rf basebin.tar
 	@rm -rf basebin.tc
 
-.PHONY: clean .build .include ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks basebin.tc dyldhook basebin.tar
+.PHONY: clean .build .include ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks basebin.tc dyldhook basebin.tar duosupervisor
