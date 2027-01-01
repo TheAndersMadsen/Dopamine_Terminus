@@ -38,7 +38,11 @@
         [launchArgs containsObject:@"-rc-autorun"] ||
         [launchArgs containsObject:@"-rc-overlay-autorun"] ||
         [launchArgs containsObject:@"-five-icon-autorun"] ||
-        [launchArgs containsObject:@"-snow-autorun"]) {
+        [launchArgs containsObject:@"-snow-autorun"] ||
+        [launchArgs containsObject:@"-launchd-dryrun-autorun"] ||
+        [launchArgs containsObject:@"-launchd-getpid-autorun"] ||
+        [launchArgs containsObject:@"-launchd-autorun"] ||
+        [launchArgs containsObject:@"-launchd-token-autorun"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self.navigationController pushViewController:[[DOTerminusKRWViewController alloc] init] animated:NO];
         });
