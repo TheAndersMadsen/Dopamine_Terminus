@@ -5053,6 +5053,7 @@
 				"8AA988650274488B953AB0A6",
 				"4E018290CB264849AEADF7CA",
 				"C3E34E7F32AE46D688543D4F",
+				"D38DF382451278250F195D01",
 				"6203C237080A29D6E805AD51",
 			);
 			runOnlyForDeploymentPostprocessing = "0";
@@ -6950,6 +6951,40 @@
 			isa = "PBXBuildFile";
 			fileRef = "F3C2230261F94C4AAABBE2C5";
 		};
+		DD18AAF3DB28D894F265A37A = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "kcall/duo_kcall.h";
+			sourceTree = "<group>";
+		};
+		8CE6EBDD6A9C4846E36A9338 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "kcall/duo_kcall.m";
+			sourceTree = "<group>";
+		};
+		023688BC8ED03EFB6640183C = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "kcall/duo_kcall_core.h";
+			sourceTree = "<group>";
+		};
+		6B2D10A8FD680A1CBEA04F9C = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "kcall/duo_kcall_patterns.h";
+			sourceTree = "<group>";
+		};
+		3779689894F53BDBAF891BD4 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.c";
+			path = "kcall/test_core_host.c";
+			sourceTree = "<group>";
+		};
+		D38DF382451278250F195D01 = {
+			isa = "PBXBuildFile";
+			fileRef = "8CE6EBDD6A9C4846E36A9338";
+		};
 		C3E34E7F32AE46D688543D4F = {
 			isa = "PBXBuildFile";
 			fileRef = "8F57EC15877D4104BA7ADFC6";
@@ -6969,6 +7004,11 @@
 				"9E716160096048E29F9030B4",
 				"F3C2230261F94C4AAABBE2C5",
 				"837F3F1BE0F84438938ADB97",
+				"DD18AAF3DB28D894F265A37A",
+				"8CE6EBDD6A9C4846E36A9338",
+				"023688BC8ED03EFB6640183C",
+				"6B2D10A8FD680A1CBEA04F9C",
+				"3779689894F53BDBAF891BD4",
 				"8F57EC15877D4104BA7ADFC6",
 			);
 			path = "rc";
