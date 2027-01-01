@@ -79,7 +79,8 @@ typedef NSString *(*DOTerminusLastErrorFn)(void);
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-rc-overlay-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-five-icon-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-snow-autorun"];
-    self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
+    self.autorunRootDry = [[[NSProcessInfo processInfo] arguments] containsObject:@"-root-dryrun-autorun"];
+    self.autorunMode = self.autorunRC || self.autorunRootDry || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         if (docs.length) {
