@@ -8,12 +8,14 @@
 #import "../Exploits/terminus/rc/demo_target.h"
 #import "../Exploits/terminus/rc/remotecall/duo_milestone.h"
 #import "../Exploits/terminus/rc/remotecall/duo_worker_io.h"
+#import "../Exploits/terminus/rc/supervisor/DODuoJailbreakFlow.h"
 
 #import <dlfcn.h>
 #import <mach-o/loader.h>
 #import <stdint.h>
 #import <string.h>
 #import <sys/sysctl.h>
+#import <sys/wait.h>
 #import <sys/utsname.h>
 #import <unistd.h>
 
@@ -43,6 +45,14 @@ static NSString *const DOTerminusLaunchdScriptName = @"duo_root_script.sh";
 static NSString *const DOTerminusLaunchdLocalProofName = @"duo_root_proof";
 static NSString *const DOTerminusLaunchdTokenName = @"duo_root_token";
 static NSString *const DOTerminusLaunchdDocumentsPlaceholder = @"@@APP_DOCUMENTS@@";
+
+// "Jailbreak (Duo, SPTM-free)" section: the staged flow of DODuoJailbreakFlow.
+enum {
+    DODuoJailbreakDryRun = 0,
+    DODuoJailbreakFullFlow = 1,
+    DODuoJailbreakStatus = 2,
+    DODuoJailbreakExecTest = 3,
+};
 
 static NSError *DOTerminusLaunchdError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"com.opa334.dopamine.terminus-krw-lab" code:code
@@ -186,6 +196,10 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 @property (nonatomic, strong) UIButton *launchdPIDButton;
 @property (nonatomic, strong) UIButton *launchdRootButton;
 @property (nonatomic, strong) UIButton *launchdTokenButton;
+@property (nonatomic, strong) UIButton *duoJailbreakDryButton;
+@property (nonatomic, strong) UIButton *duoJailbreakRunButton;
+@property (nonatomic, strong) UIButton *duoJailbreakStatusButton;
+@property (nonatomic, strong) UIButton *duoJailbreakExecButton;
 @property (nonatomic, strong) UITextView *logView;
 
 @property (nonatomic) dispatch_queue_t workerQueue;
@@ -218,7 +232,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-dryrun-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-getpid-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-autorun"] ||
-                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"];
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-dryrun-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-autorun"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
     if (self.autorunMode) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -502,6 +518,66 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     self.launchdTokenButton = launchdTokenButton;
     [stack addArrangedSubview:launchdTokenButton];
 
+    UILabel *duoJBNote = [self makeValueLabelWithFont:[UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular] color:[UIColor secondaryLabelColor]];
+    duoJBNote.numberOfLines = 0;
+    duoJBNote.text = @"Jailbreak (Duo, SPTM-free). Order: Start KRW, sandbox token, launchd dry-run, spawn the supervisor "
+                     "(inside launchd, uid 0, parent pid 1), bootstrap /private/var/jb from the re-signed payload, status. "
+                     "Nothing is persistent. Reboot before retrying after a failed launchd session.";
+    [stack addArrangedSubview:duoJBNote];
+
+    UILabel *duoJBTable = [self makeValueLabelWithFont:[UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular] color:[UIColor secondaryLabelColor]];
+    duoJBTable.numberOfLines = 0;
+    duoJBTable.text = [DODuoJailbreakFlow whatWorksNowText];
+    [stack addArrangedSubview:duoJBTable];
+
+    UIButton *duoJBDryButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [duoJBDryButton setTitle:@"Duo JB: dry-run validator (no spawn)" forState:UIControlStateNormal];
+    [duoJBDryButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [duoJBDryButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    duoJBDryButton.backgroundColor = [UIColor systemGrayColor];
+    duoJBDryButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    duoJBDryButton.layer.cornerRadius = 10;
+    [duoJBDryButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [duoJBDryButton addTarget:self action:@selector(duoJailbreakDryTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.duoJailbreakDryButton = duoJBDryButton;
+    [stack addArrangedSubview:duoJBDryButton];
+
+    UIButton *duoJBRunButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [duoJBRunButton setTitle:@"Duo JB: run full flow (token → dry-run → supervisor → bootstrap)" forState:UIControlStateNormal];
+    [duoJBRunButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [duoJBRunButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    duoJBRunButton.backgroundColor = [UIColor systemRedColor];
+    duoJBRunButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    duoJBRunButton.layer.cornerRadius = 10;
+    [duoJBRunButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [duoJBRunButton addTarget:self action:@selector(duoJailbreakRunTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.duoJailbreakRunButton = duoJBRunButton;
+    [stack addArrangedSubview:duoJBRunButton];
+
+    UIButton *duoJBExecButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [duoJBExecButton setTitle:@"Duo JB: root exec test (depth 1, p_ppid shim)" forState:UIControlStateNormal];
+    [duoJBExecButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [duoJBExecButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    duoJBExecButton.backgroundColor = [UIColor systemIndigoColor];
+    duoJBExecButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    duoJBExecButton.layer.cornerRadius = 10;
+    [duoJBExecButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [duoJBExecButton addTarget:self action:@selector(duoJailbreakExecTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.duoJailbreakExecButton = duoJailbreakExecButton;
+    [stack addArrangedSubview:duoJBExecButton];
+
+    UIButton *duoJBStatusButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [duoJBStatusButton setTitle:@"Duo JB: status (about, bootstrap, proof)" forState:UIControlStateNormal];
+    [duoJBStatusButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [duoJBStatusButton setTitleColor:[UIColor colorWithWhite:1 alpha:0.5] forState:UIControlStateDisabled];
+    duoJBStatusButton.backgroundColor = [UIColor systemBrownColor];
+    duoJBStatusButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    duoJBStatusButton.layer.cornerRadius = 10;
+    [duoJBStatusButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    [duoJBStatusButton addTarget:self action:@selector(duoJailbreakStatusTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.duoJailbreakStatusButton = duoJBStatusButton;
+    [stack addArrangedSubview:duoJBStatusButton];
+
     UIButton *snowButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [snowButton setTitle:@"Snow (SpringBoard)" forState:UIControlStateNormal];
     [snowButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
@@ -548,6 +624,11 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     self.launchdPIDButton.enabled = self.rcPIDButton.enabled;
     self.launchdRootButton.enabled = self.rcPIDButton.enabled;
     self.launchdTokenButton.enabled = self.rcPIDButton.enabled;
+    // the validator and the status view work without KRW (they only read files / the socket)
+    self.duoJailbreakDryButton.enabled = !busy;
+    self.duoJailbreakStatusButton.enabled = !busy;
+    self.duoJailbreakExecButton.enabled = self.rcPIDButton.enabled;
+    self.duoJailbreakRunButton.enabled = self.rcPIDButton.enabled;
 }
 
 - (void)appendLog:(NSString *)line
@@ -691,7 +772,11 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     else if ([arguments containsObject:@"-launchd-getpid-autorun"]) { launchd = YES; mode = DOTerminusLaunchdGetPID; }
                     else if ([arguments containsObject:@"-launchd-token-autorun"]) { launchd = YES; mode = DOTerminusLaunchdSandboxToken; }
                     else if ([arguments containsObject:@"-launchd-autorun"]) { launchd = YES; mode = DOTerminusLaunchdRootProof; }
+                    BOOL duoJailbreak = NO;
+                    if ([arguments containsObject:@"-duo-jb-dryrun-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakDryRun; }
+                    else if ([arguments containsObject:@"-duo-jb-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakFullFlow; }
                     if (launchd) name = [@"launchd " stringByAppendingString:[self launchdModeName:mode]];
+                    if (duoJailbreak) name = [NSString stringWithFormat:@"Duo jailbreak %@", [self duoJailbreakModeName:mode]];
                     [self appendLog:[NSString stringWithFormat:@"[autorun] KRW ready; running RemoteCall %@", name]];
                     void (^finish)(BOOL) = ^(BOOL rcOK) {
                         [self stopKRWWithCompletion:^{
@@ -702,7 +787,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                             });
                         }];
                     };
-                    if (launchd) {
+                    if (duoJailbreak) {
+                        [self runDuoJailbreakFlow:mode completion:finish];
+                    } else if (launchd) {
                         [self runLaunchdOperation:mode completion:finish];
                     } else {
                         [self runRCOperation:mode completion:finish];
@@ -747,6 +834,214 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 - (void)snowTapped
 {
     [self runRCOperation:3 completion:nil];
+}
+
+#pragma mark - Jailbreak (Duo, SPTM-free)
+
+- (NSString *)duoJailbreakModeName:(NSInteger)mode
+{
+    switch (mode) {
+    case DODuoJailbreakDryRun: return @"dry-run validator";
+    case DODuoJailbreakFullFlow: return @"full flow";
+    case DODuoJailbreakStatus: return @"status";
+    case DODuoJailbreakExecTest: return @"root exec test";
+    default: return @"unknown";
+    }
+}
+
+- (void)duoJailbreakDryTapped
+{
+    [self runDuoJailbreakFlow:DODuoJailbreakDryRun completion:nil];
+}
+
+- (void)duoJailbreakRunTapped
+{
+    [self runDuoJailbreakFlow:DODuoJailbreakFullFlow completion:nil];
+}
+
+- (void)duoJailbreakExecTapped
+{
+    [self runDuoJailbreakFlow:DODuoJailbreakExecTest completion:nil];
+}
+
+- (void)duoJailbreakStatusTapped
+{
+    [self runDuoJailbreakFlow:DODuoJailbreakStatus completion:nil];
+}
+
+- (void)appendDuoRows:(NSArray<NSDictionary *> *)rows failing:(BOOL *)failing
+{
+    for (NSDictionary *row in rows) {
+        NSString *status = row[@"status"];
+        if ([status isEqualToString:@"fail"]) *failing = YES;
+        [self appendLog:[NSString stringWithFormat:@"[check] %-4@ %@: %@", status.uppercaseString, row[@"title"], row[@"detail"]]];
+    }
+}
+
+- (BOOL)duoJailbreakFullFlow:(DODuoJailbreakFlow *)flow krwReady:(BOOL)krwReady error:(NSError **)error
+{
+    NSArray<NSDictionary *> *rows = [flow dryRunValidatorWithKRWReady:krwReady];
+    BOOL failing = NO;
+    for (NSDictionary *row in rows) {
+        if ([row[@"status"] isEqualToString:@"fail"]) failing = YES;
+    }
+    [self appendDuoRows:rows failing:&failing];
+    if (failing) {
+        if (error) *error = [NSError errorWithDomain:DODuoJailbreakErrorDomain code:30
+                                            userInfo:@{NSLocalizedDescriptionKey: @"a prerequisite failed the dry-run (see the [check] lines)"}];
+        return NO;
+    }
+    if (!krwReady) {
+        if (error) *error = [NSError errorWithDomain:DODuoJailbreakErrorDomain code:31
+                                            userInfo:@{NSLocalizedDescriptionKey: @"start KRW first"}];
+        return NO;
+    }
+
+    [self appendLog:@"[flow 1/6] sandbox token: launchd issues a read-write token for / and this app consumes it"];
+    if (![flow issueSandboxToken:error]) return NO;
+    [self appendLog:@"[flow 2/6] launchd dry-run (resolve only, no writes)"];
+    if (![flow launchdDryRun:error]) return NO;
+
+    [self appendLog:@"[flow 3/6] supervisor"];
+    if ([flow connectSupervisor:NULL]) {
+        [self appendLog:@"[flow 3/6] a supervisor already answers; not spawning a second one"];
+    } else {
+        if (![flow spawnSupervisor:error]) return NO;
+        // the supervisor listens as soon as it runs; give it a moment
+        for (unsigned tick = 0; tick < 50; tick++) {
+            if ([NSFileManager.defaultManager fileExistsAtPath:[DODuoJailbreakFlow socketPath]]) break;
+            usleep(100000);
+        }
+        usleep(200000);
+        if (![flow connectSupervisor:error]) return NO;
+    }
+    [self appendLog:[NSString stringWithFormat:@"[flow 3/6] connected: pid %@ uid %@ caps 0x%08x",
+                      flow.hello[@"pid"], flow.hello[@"uid"], [flow.hello[@"caps"] unsignedIntValue]]];
+
+    [self appendLog:@"[flow 4/6] bootstrap"];
+    NSDictionary *status = [flow bootstrapStatus:NULL];
+    uint32_t caps = [status[@"caps"] unsignedIntValue];
+    if (caps & JBSUP_CAP_VERIFIED) {
+        [self appendLog:@"[flow 4/6] /private/var/jb is already staged and verified; skipping (use the validator to inspect it)"];
+    } else {
+        NSDictionary *dry = [flow stageBootstrapDryRun:error];
+        if (!dry) return NO;
+        [self appendLog:[NSString stringWithFormat:@"[flow 4/6] dry-run ok: %lu members, %lu files, %lu symlinks, %lu mismatches",
+                          (unsigned long)[dry[@"members"] unsignedIntValue], (unsigned long)[dry[@"files"] unsignedIntValue],
+                          (unsigned long)[dry[@"symlinks"] unsignedIntValue], (unsigned long)[dry[@"mismatches"] unsignedIntValue]]];
+        NSDictionary *real = [flow stageBootstrap:(caps & JBSUP_CAP_STAGED) != 0 error:error];
+        if (!real) return NO;
+        [self appendLog:[NSString stringWithFormat:@"[flow 4/6] staged: %lu files, %lu dirs, %lu symlinks, %lu mismatches, %@",
+                          (unsigned long)[real[@"files"] unsignedIntValue], (unsigned long)[real[@"dirs"] unsignedIntValue],
+                          (unsigned long)[real[@"symlinks"] unsignedIntValue], (unsigned long)[real[@"mismatches"] unsignedIntValue],
+                          [real[@"error"] length] ? real[@"error"] : @"verified"]];
+    }
+
+    [self appendLog:@"[flow 5/6] proof"];
+    NSData *proofData = [flow readFile:[DODuoJailbreakFlow proofPath] offset:0 length:4096 error:NULL];
+    NSString *proof = proofData ? [[NSString alloc] initWithData:proofData encoding:NSUTF8StringEncoding] : nil;
+    if (proof.length) {
+        [self appendLog:[NSString stringWithFormat:@"[flow 5/6] %@:\n%@", [DODuoJailbreakFlow proofPath], proof]];
+    } else {
+        [self appendLog:[NSString stringWithFormat:@"[flow 5/6] %@ is not readable yet (the supervisor writes it at start)", [DODuoJailbreakFlow proofPath]]];
+    }
+
+    [self appendLog:@"[flow 6/6] status"];
+    NSString *about = [flow about:error];
+    if (!about) return NO;
+    [self appendLog:[NSString stringWithFormat:@"about:\n%@", about]];
+    return YES;
+}
+
+- (BOOL)duoJailbreakExecTest:(DODuoJailbreakFlow *)flow error:(NSError **)error
+{
+    if (![flow connectSupervisor:error]) {
+        if (error && !*error) *error = [NSError errorWithDomain:DODuoJailbreakErrorDomain code:32
+                                                     userInfo:@{NSLocalizedDescriptionKey: @"no supervisor; run the full flow first"}];
+        return NO;
+    }
+    NSDictionary *status = [flow bootstrapStatus:NULL];
+    if (!([status[@"caps"] unsignedIntValue] & JBSUP_CAP_STAGED)) {
+        if (error) *error = [NSError errorWithDomain:DODuoJailbreakErrorDomain code:33
+                                            userInfo:@{NSLocalizedDescriptionKey: @"nothing is staged at /private/var/jb; run the full flow first"}];
+        return NO;
+    }
+    // Baseline: a plain spawn by the supervisor is denied on 24B91034 because the
+    // supervisor itself is not a trusted spawner (B9 §2).
+    int direct = [flow directExecDiagnostic:@[@"/var/jb/usr/bin/true"] error:NULL];
+    [self appendLog:[NSString stringWithFormat:@"exec diagnostic: plain posix_spawn from the supervisor -> status %d (%@)", direct,
+                      direct == JBSUP_E_NOT_LAUNCHD_PARENT ? @"denied, as expected: only launchd is allowed to spawn untrusted binaries"
+                      : (direct == JBSUP_OK ? @"ALLOWED: unexpected on 24B91034" : @"see the supervisor log")]];
+
+    NSData *output = nil;
+    int waitStatus = -1;
+    NSArray<NSString *> *env = @[@"PATH=/var/jb/usr/sbin:/var/jb/usr/bin:/var/jb/sbin:/var/jb/bin:/usr/sbin:/usr/bin:/sbin:/bin", @"HOME=/var/root"];
+    BOOL ran = [flow execAsRoot:@[@"/var/jb/usr/bin/id"] environment:env timeout:15 output:&output waitStatus:&waitStatus error:error];
+    NSString *text = output.length ? [[NSString alloc] initWithData:output encoding:NSUTF8StringEncoding] : @"";
+    if (text.length) [self appendLog:[NSString stringWithFormat:@"id output: %@", [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]]];
+    if (!ran) return NO;
+    if (waitStatus < 0 || !WIFEXITED(waitStatus) || WEXITSTATUS(waitStatus) != 0) {
+        if (error) *error = [NSError errorWithDomain:DODuoJailbreakErrorDomain code:34
+                                            userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"id did not exit cleanly (wait status %d)", waitStatus]}];
+        return NO;
+    }
+    return YES;
+}
+
+- (void)runDuoJailbreakFlow:(NSInteger)mode completion:(void (^)(BOOL passed))completion
+{
+    if (self.operationInFlight) return;
+    self.operationInFlight = YES;
+    [self updateButtonsForBusy:YES ready:[self krwIsReadyFn] && [self krwIsReadyFn]()];
+    NSString *name = [self duoJailbreakModeName:mode];
+    [self appendLog:[NSString stringWithFormat:@"=== Duo jailbreak (%@) ===", name]];
+    dispatch_async(self.workerQueue, ^{
+        NSError *error = nil;
+        DODuoJailbreakFlow *flow = [[DODuoJailbreakFlow alloc] init];
+        flow.logger = ^(NSString *line) {
+            [self appendLog:line];
+        };
+        BOOL krwReady = [self krwIsReadyFn] && [self krwIsReadyFn]();
+        BOOL passed = NO;
+        switch (mode) {
+        case DODuoJailbreakDryRun: {
+            __block BOOL failing = NO;
+            [self appendDuoRows:[flow dryRunValidatorWithKRWReady:krwReady] failing:&failing];
+            passed = !failing;
+            break;
+        }
+        case DODuoJailbreakFullFlow:
+            passed = [self duoJailbreakFullFlow:flow krwReady:krwReady error:&error];
+            break;
+        case DODuoJailbreakExecTest:
+            passed = [self duoJailbreakExecTest:flow error:&error];
+            break;
+        case DODuoJailbreakStatus: {
+            if ([flow connectSupervisor:&error]) {
+                NSString *about = [flow about:&error];
+                if (about) [self appendLog:[NSString stringWithFormat:@"about:\n%@", about]];
+                NSDictionary *status = [flow bootstrapStatus:NULL];
+                if (status) {
+                    [self appendLog:[NSString stringWithFormat:@"bootstrap: caps 0x%08x marker=%lu root=%@ identity=%@",
+                                      [status[@"caps"] unsignedIntValue], (unsigned long)[status[@"marker"] unsignedIntValue],
+                                      status[@"root"], status[@"identity"]]];
+                }
+                passed = about != nil;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        [flow disconnect];
+        [self appendLog:[NSString stringWithFormat:@"Duo jailbreak (%@): %@ %@", name, passed ? @"PASS" : @"FAIL",
+                          error.localizedDescription ?: @""]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.operationInFlight = NO;
+            [self updateButtonsForBusy:NO ready:[self krwIsReadyFn] && [self krwIsReadyFn]()];
+            if (completion) completion(passed);
+        });
+    });
 }
 
 #pragma mark - launchd (pid 1) RemoteCall

@@ -191,6 +191,81 @@ wait, have the KRW owner set the child's `p_ppid` to 1 with
 `notes/swarm/B9-unsigned-exec.md` §5.3). Signing: empty entitlements, ad-hoc
 or one Apple Development identity.
 
+## Jailbreak (Duo, SPTM-free)
+
+The KRW Lab has a fourth block, **"Jailbreak (Duo, SPTM-free)"**, for what is
+possible on 27.2.1 without an SPTM bypass. It is a staged flow around one
+root process, `duosupervisor` ([`BaseBin/duosupervisor`](BaseBin/duosupervisor/README.md)),
+that launchd starts through the RemoteCall session above.
+
+```
+Start KRW ─► sandbox token ─► launchd dry-run ─► spawn supervisor ─► bootstrap ─► status
+   (KRW Lab)   (launchd issues   (resolve only)    (posix_spawn inside   (re-signed    (about,
+                a / read-write    no writes)        launchd, persona      payload into  proof file)
+                token; the app                      root: uid 0, parent   /private/var/jb,
+                consumes it)                        pid 1)                SHA-256 checked)
+```
+
+| Button | What it does | Kernel writes |
+|---|---|---|
+| **dry-run validator** | Checks every prerequisite without spawning anything: KRW, Duo layout (reads), the bundled supervisor's signature (must carry no entitlements), the re-signed payload in `Documents` against `SHA256SUMS`, the token, whether a supervisor already answers, the proof file, `/private/var/jb`. | none |
+| **run full flow** | The chain above; stops at the first failure. | the launchd sessions (as above) |
+| **root exec test** | Baseline: a plain spawn by the supervisor is denied (`JBSUP_E_NOT_LAUNCHD_PARENT`). Then `/var/jb/usr/bin/id` runs as root through the two-phase shim: the supervisor forks and parks the child, the app rewrites the child's `p_ppid` to 1 with `krw_duo_patch_proc_ppid`, the child execs. Expect `uid=0(root)`. | one 32-bit write to `proc+0x20` |
+| **status** | `about` from the supervisor, bootstrap status, the proof file. | none |
+
+Headless: `-duo-jb-dryrun-autorun` (validator, exit 0 when nothing fails) and
+`-duo-jb-autorun` (full flow; exit 0 only when the supervisor answered and
+`/private/var/jb` is verified).
+
+### What works now, and what does not
+
+| Works | Does not work (needs a true SPTM bypass) |
+|---|---|
+| root, unsandboxed supervisor spawned by launchd | `dpkg -i`/`-r` with maintainer scripts, `apt-get`, shell scripts: whatever a tool spawns itself is denied ("only launchd is allowed to spawn untrusted binaries") |
+| `/private/var/jb` staged from the re-signed payload, SHA-256 verified | blessing a binary (the AMFI identity byte sits in a read-only zone; RemoteCall is EL0-only, no kernel call) |
+| single `/var/jb` tools as root, depth 1 | tweaks / ElleKit (trust cache), `/var/jb/Library/LaunchDaemons` |
+| file read/write under `/var/jb`, `/tmp`, `/var/mobile` through the supervisor | anything surviving a reboot |
+
+The rule behind the right column (B9 §2): the Sandbox exec hook is evaluated
+on the **spawner**. launchd is trusted; the supervisor is not, so each of its
+children gets `p_ppid = 1` written by the app before it execs; a tool's own
+children get nothing. Library validation between ad-hoc dylibs is untested on
+the Duo (B9 §6.2), which is another reason `dpkg` is not claimed.
+
+### One-time preparation
+
+```sh
+# 1. Build the supervisor (CI does this with make -C BaseBin; ad-hoc, NO entitlements)
+make -C BaseBin/duosupervisor            # iOS, needs Xcode + ldid
+make -C BaseBin/duosupervisor -f Makefile.host test   # host tests (Linux/macOS)
+
+# 2. Re-sign the Procursus payload without entitlements (B9 §6.1), then push it
+python3 BaseBin/duosupervisor/tools/duo-resign-payload.py \
+   <procursus-duo-rootless-1900.tar> BaseBin/duosupervisor/payload
+xcrun devicectl device copy to --device <UDID> --domain-type appDataContainer \
+   --domain-identifier com.opa334.Dopamine --source BaseBin/duosupervisor/payload/procursus-duo-rootless-1900-adhoc.tar \
+   --destination Documents/procursus-duo-rootless-1900-adhoc.tar
+xcrun devicectl device copy to --device <UDID> --domain-type appDataContainer \
+   --domain-identifier com.opa334.Dopamine --source BaseBin/duosupervisor/payload/payload-files.sha256 \
+   --destination Documents/payload-files.sha256
+cp BaseBin/duosupervisor/payload/SHA256SUMS <same way, Documents/SHA256SUMS>
+```
+
+The token file (`Library/Caches/duo_supervisor.token` in the app container)
+and the supervisor copy (`Documents/duosupervisor`, 0755) are made by the flow.
+
+### Failure signatures
+
+| Log line | Meaning |
+|---|---|
+| `[check] FAIL supervisor binary: carries an entitlements blob` | The supervisor was signed with entitlements; rebuild with `make -C BaseBin/duosupervisor` (`ldid -Cadhoc -s`). |
+| `[check] FAIL re-signed payload: … does NOT match SHA256SUMS` | Push the tarball produced by the re-sign tool, with its `SHA256SUMS`. |
+| `the supervisor rejected the token` | A supervisor from an earlier app run is still alive with the old token. Reboot (nothing is persistent), or let the flow fail and reboot. |
+| `posix_spawn inside launchd returned 1` / `2` | `EPERM`: AMFI refused the image (entitlements) or the sandbox hook denied it; `ENOENT`: wrong path. The copy in `Documents` is chmod 0755 by the flow. |
+| `exec diagnostic: … status -3` | Expected: a plain spawn by the supervisor is denied. `status 0` here would mean the hook did not fire (unexpected on 24B91034). |
+| `execve failed inside the child: Operation not permitted` | The `p_ppid` rewrite did not take effect; check the `RC DUO PATCH_PPID` line before it. |
+| `connect: Operation not permitted (sandbox); trying the callback fallback` | The app sandbox denies `connect()`; the supervisor connects to a listener in the app container instead. |
+
 ## Credits
 
 - **opa334** and the Dopamine team — [Dopamine](https://github.com/opa334/Dopamine)

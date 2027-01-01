@@ -3839,6 +3839,7 @@
 				"8C05C59E2B759F8A0097A931",
 				"8C05C59D2B759F8A0097A931",
 				"8CB94F032B59E17A0098BAFD",
+				"7D1A2B3C4D5E6F708192A3B7",
 				"8CB94F022B59E17A0098BAFD",
 				"8C512B8B2B5C9DE800C6F14A",
 				"8C512B8C2B5C9DE800C6F14A",
@@ -4865,6 +4866,7 @@
 			buildActionMask = "2147483647";
 			files = (
 				"0CE2D15D16164A588692BA32",
+				"7D1A2B3C4D5E6F708192A3B8",
 				"8C5FF1CB301BAAF100BCA01F",
 				"8C609C9F2C19B6FA0023DD12",
 				"04DD0B372B7BA6180055DE4F",
@@ -5053,6 +5055,7 @@
 				"8AA988650274488B953AB0A6",
 				"4E018290CB264849AEADF7CA",
 				"C3E34E7F32AE46D688543D4F",
+				"7D1A2B3C4D5E6F708192A3B6",
 				"6203C237080A29D6E805AD51",
 			);
 			runOnlyForDeploymentPostprocessing = "0";
@@ -6929,6 +6932,25 @@
 			path = "remotecall/duo_worker_io.m";
 			sourceTree = "<group>";
 		};
+		7D1A2B3C4D5E6F708192A3B4 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.h";
+			path = "supervisor/DODuoJailbreakFlow.h";
+			sourceTree = "<group>";
+		};
+		7D1A2B3C4D5E6F708192A3B5 = {
+			isa = "PBXFileReference";
+			lastKnownFileType = "sourcecode.c.objc";
+			path = "supervisor/DODuoJailbreakFlow.m";
+			sourceTree = "<group>";
+		};
+		7D1A2B3C4D5E6F708192A3B7 = {
+			path = "../../../BaseBin/duosupervisor/duosupervisor";
+			isa = "PBXFileReference";
+			name = "duosupervisor";
+			lastKnownFileType = "compiled.mach-o.executable";
+			sourceTree = "<group>";
+		};
 
 		5C1F4D01C411407EA7AED7A0 = {
 			isa = "PBXBuildFile";
@@ -6950,6 +6972,14 @@
 			isa = "PBXBuildFile";
 			fileRef = "F3C2230261F94C4AAABBE2C5";
 		};
+		7D1A2B3C4D5E6F708192A3B6 = {
+			isa = "PBXBuildFile";
+			fileRef = "7D1A2B3C4D5E6F708192A3B5";
+		};
+		7D1A2B3C4D5E6F708192A3B8 = {
+			isa = "PBXBuildFile";
+			fileRef = "7D1A2B3C4D5E6F708192A3B7";
+		};
 		C3E34E7F32AE46D688543D4F = {
 			isa = "PBXBuildFile";
 			fileRef = "8F57EC15877D4104BA7ADFC6";
@@ -6970,6 +7000,8 @@
 				"F3C2230261F94C4AAABBE2C5",
 				"837F3F1BE0F84438938ADB97",
 				"8F57EC15877D4104BA7ADFC6",
+				"7D1A2B3C4D5E6F708192A3B4",
+				"7D1A2B3C4D5E6F708192A3B5",
 			);
 			path = "rc";
 			sourceTree = "<group>";
