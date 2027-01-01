@@ -1,0 +1,31 @@
+# duosupervisor — host build (Linux/macOS) and tests. No theos needed.
+#   make -f Makefile.host            -> ./duosupervisor (host), ./test_supervisor
+#   make -f Makefile.host test       -> runs the tests
+# The iOS build is ./Makefile (clang + Xcode SDK, ad-hoc, no entitlements).
+CC      ?= clang
+CFLAGS  ?= -O2 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -Isrc
+SRC     := $(wildcard src/*.c)
+LIBSRC  := $(filter-out src/main.c,$(SRC))
+HOSTDIR ?= .host
+
+all: $(HOSTDIR)/duosupervisor $(HOSTDIR)/test_supervisor
+
+$(HOSTDIR):
+	mkdir -p $@
+
+$(HOSTDIR)/duosupervisor: $(SRC) $(wildcard src/*.h) | $(HOSTDIR)
+	$(CC) $(CFLAGS) -o $@ $(SRC)
+
+$(HOSTDIR)/test_supervisor: tests/test_supervisor.c $(LIBSRC) $(wildcard src/*.h) | $(HOSTDIR)
+	$(CC) $(CFLAGS) -Itests -o $@ tests/test_supervisor.c $(LIBSRC) -lpthread
+
+test: $(HOSTDIR)/test_supervisor $(HOSTDIR)/fixtures/good.tar
+	timeout 120 ./$(HOSTDIR)/test_supervisor ./$(HOSTDIR)/duosupervisor ./$(HOSTDIR)/fixtures
+
+$(HOSTDIR)/fixtures/good.tar: tests/make_fixture.py | $(HOSTDIR)
+	python3 tests/make_fixture.py ./$(HOSTDIR)/fixtures >/dev/null
+
+clean:
+	rm -rf $(HOSTDIR)
+
+.PHONY: all test clean

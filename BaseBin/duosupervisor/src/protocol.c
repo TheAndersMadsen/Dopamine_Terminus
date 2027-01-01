@@ -253,7 +253,8 @@ void jbs_hex(const uint8_t *data, size_t len, char *out)
 
 int jbs_unhex(const char *hex, uint8_t out[32])
 {
-    if (!hex || strlen(hex) != 64) return -1;
+    if (!hex) return -1;
+    /* exactly 64 hex digits are read; a trailing newline (SHA256SUMS line) is fine */
     for (int i = 0; i < 32; i++) {
         unsigned v = 0;
         for (int k = 0; k < 2; k++) {

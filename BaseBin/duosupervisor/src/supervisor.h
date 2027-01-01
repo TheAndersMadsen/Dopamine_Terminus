@@ -21,6 +21,7 @@ typedef struct {
     const char *allow_uids;       /* comma separated uids that may connect after
                                      the token check ("0,501"); empty = 0,501    */
     int allow_orphan;             /* advertise and use the orphan exec route       */
+    const char *callback_path;    /* optional: connect to the socket path named in this file */
     int strict_root;              /* require realpath(root) == /private/var/jb     */
     int foreground_log;           /* also log to stderr                            */
 } jbsup_config;
@@ -28,9 +29,8 @@ typedef struct {
 /* Runs the server until SHUTDOWN or a fatal error. Returns the exit code. */
 int jbsup_run(const jbsup_config *cfg);
 
-/* Runs the orphan-exec self test (one tool, WAIT semantics). Prints one line
- * "ORPHAN <tool> status=<n> ..." and returns 0 iff the status is 0. */
-int jbsup_selftest_orphan(const char *tool);
+/* Socket server (ipc.c). `token` is JBSUP_TOKEN_BYTES or NULL (no auth). */
+int jbsup_server(const jbsup_config *cfg, const uint8_t *token, size_t token_len);
 
 #ifdef __cplusplus
 }

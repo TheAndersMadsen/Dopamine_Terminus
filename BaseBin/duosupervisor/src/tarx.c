@@ -1,6 +1,7 @@
 #include "tarx.h"
 
 #include "jbsup_protocol.h"
+#include "protocol.h"
 #include "sha256.h"
 
 #include <errno.h>
@@ -187,6 +188,15 @@ static int normalize_name(const char *name, const char *prefix, char *rel, size_
     const char *n = name;
     while (!strncmp(n, "./", 2)) n += 2;
     if (!*n || !strcmp(n, ".")) return 1;
+    /* directory members may carry a trailing slash ("var/", "var/jb/usr/") */
+    char trimmed[JBSUP_PATH_MAX];
+    size_t nl = strlen(n);
+    if (nl > 1 && n[nl - 1] == '/') {
+        if (nl >= sizeof(trimmed)) return -1;
+        memcpy(trimmed, n, nl - 1);
+        trimmed[nl - 1] = '\0';
+        n = trimmed;
+    }
     size_t plen = strlen(prefix);
     /* the first component of the prefix on its own ("var") is a container */
     const char *slash = strchr(prefix, '/');
@@ -283,15 +293,22 @@ jbs_hashlist *jbs_hashlist_parse(const char *text, size_t len, const char *strip
         char hex[65];
         memcpy(hex, line, 64);
         hex[64] = '\0';
-        const char *path = line + 65;
-        size_t pn = n - 65;
-        if (pn < plen || strncmp(path, strip_prefix, plen) || (path[plen] != '\0' && path[plen] != '/')) goto bad;
+        /* sha256sum writes two spaces ("hex  path"); one is accepted too */
+        size_t poff = 65;
+        while (poff < n && line[poff] == ' ') poff++;
+        if (poff >= n) goto bad;
+        const char *path = line + poff;
+        size_t pn = n - poff;
+        /* the prefix carries its own slash ("/var/jb/"), so what follows is the relative path */
+        if (pn < plen || strncmp(path, strip_prefix, plen)) goto bad;
+        if (pn == plen) goto bad; /* the prefix itself is not a file */
         const char *r = path + plen;
         if (*r == '/') r++;
         char rel[JBSUP_PATH_MAX];
-        size_t rn = strlen(r);
+        size_t rn = pn - (size_t)(r - path); /* this line only; the text is newline separated */
         if (rn == 0 || rn >= sizeof(rel)) goto bad;
-        memcpy(rel, r, rn + 1);
+        memcpy(rel, r, rn);
+        rel[rn] = '\0';
         if (!valid_rel(rel)) goto bad;
         if (list->count == cap) {
             cap = cap ? cap * 2 : 64;
@@ -312,6 +329,18 @@ jbs_hashlist *jbs_hashlist_parse(const char *text, size_t len, const char *strip
 bad:
     jbs_hashlist_free(list);
     return NULL;
+}
+
+const char *jbs_hashlist_rel(const jbs_hashlist *list, size_t index)
+{
+    if (!list || index >= list->count) return NULL;
+    return list->items[index].rel;
+}
+
+const uint8_t *jbs_hashlist_at(const jbs_hashlist *list, size_t index)
+{
+    if (!list || index >= list->count) return NULL;
+    return list->items[index].sha;
 }
 
 const uint8_t *jbs_hashlist_find(const jbs_hashlist *list, const char *relpath)
@@ -381,7 +410,7 @@ int jbs_tar_extract(const char *tar_path, const char *prefix, const uint8_t expe
             copy_field(pre, sizeof(pre), (const char *)h + 345, 155);
             if (pre[0]) {
                 if (strlen(pre) + 1 + strlen(name) >= sizeof(name)) { rc = fail(err, errsz, JBSUP_E_INVAL, "member name too long", NULL, NULL); break; }
-                char joined[JBSUP_PATH_MAX];
+                char joined[JBSUP_PATH_MAX * 2];
                 snprintf(joined, sizeof(joined), "%s/%s", pre, name);
                 strcpy(name, joined);
             }

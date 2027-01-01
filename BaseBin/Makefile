@@ -9,7 +9,11 @@
 
 all: basebin.tar
 
-subprojects: ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks dopamine
+# duosupervisor is NOT copied into .build: it is a resource of the app bundle
+# for the SPTM-free Duo flow (Application/Dopamine.xcodeproj references
+# duosupervisor/duosupervisor directly) and must stay out of basebin.tar and
+# the basebin trustcache.
+subprojects: ChOma XPF MachOMerger opainject libjailbreak systemhook forkfix launchdhook hookd boomerang jbctl idownloadd watchdoghook rootlesshooks dopamine duosupervisor
 
 ChOma: .build .include
 	@$(MAKE) -C ChOma TARGET=ios DISABLE_SIGNING=1 DISABLE_TESTS=1 DYLIB_LDFLAGS="-install_name @loader_path/libchoma.dylib"
@@ -77,6 +81,8 @@ rootlesshooks: .build .include libjailbreak
 dopamine: .build .include libjailbreak XPF ChOma
 	$(MAKE) -C dopamine
 	@cp dopamine/dopamine .build
+duosupervisor:
+	$(MAKE) -C duosupervisor
 
 .build:
 	rm -rf .build
@@ -123,6 +129,7 @@ clean:
 	@$(MAKE) -C dyldhook $@
 	@$(MAKE) -C dopamine $@
 	@$(MAKE) -C hookd $@
+	@$(MAKE) -C duosupervisor $@
 	@rm -rf .build
 	@rm -rf .include
 	@rm -rf basebin.tar

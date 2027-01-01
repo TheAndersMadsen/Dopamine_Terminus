@@ -5,7 +5,7 @@
  *
  * Pure C, no Foundation, no iOS-specific types: the same header is compiled
  * into the supervisor (BaseBin/duosupervisor) and into the Dopamine app
- * (Application/Dopamine/Exploits/terminus/duo). All integers on the wire are
+ * (Application/Dopamine/Exploits/terminus/rc/supervisor). All integers on the wire are
  * little-endian and are encoded explicitly by protocol.c; no struct of this
  * header is ever memcpy'd to or from the socket.
  */
@@ -37,12 +37,15 @@ extern "C" {
 enum {
     JBSUP_MSG_AUTH              = 0x0001,
     JBSUP_MSG_HELLO             = 0x0002,
+    JBSUP_MSG_ABOUT             = 0x0003, /* multi-line status text (see about)  */
     JBSUP_MSG_STAGE_BOOTSTRAP   = 0x0010,
     JBSUP_MSG_VERIFY_BOOTSTRAP  = 0x0011,
     JBSUP_MSG_BOOTSTRAP_STATUS  = 0x0012,
     JBSUP_MSG_SET_MARKER        = 0x0013,
     JBSUP_MSG_EXEC              = 0x0020,
-    JBSUP_MSG_WAIT              = 0x0021,
+    JBSUP_MSG_WAIT              = 0x0021, /* wait for a job started without EXEC_WAIT */
+    JBSUP_MSG_EXEC_RELEASE      = 0x0022, /* second phase of EXEC with the p_ppid shim */
+    JBSUP_MSG_EXEC_RELEASE_WAIT = 0x0023, /* same, then waits and replies like WAIT */
     JBSUP_MSG_FILE_WRITE        = 0x0030,
     JBSUP_MSG_FILE_READ         = 0x0031,
     JBSUP_MSG_FILE_STAT         = 0x0032,
@@ -57,7 +60,6 @@ enum {
     JBSUP_MSG_PKG_REMOVE        = 0x0041,
     JBSUP_MSG_PKG_CONFIGURE_ALL = 0x0042,
     JBSUP_MSG_PKG_QUERY         = 0x0043,
-    JBSUP_MSG_SET_STATE         = 0x0050,
     JBSUP_MSG_SHUTDOWN          = 0x0051,
     JBSUP_MSG_LOG_TAIL          = 0x0052,
 };
@@ -67,7 +69,7 @@ enum {
     JBSUP_OK                = 0,
     JBSUP_E_INVAL           = -1,  /* malformed frame or payload            */
     JBSUP_E_AUTH            = -2,  /* bad token or peer uid                 */
-    JBSUP_E_NOT_LAUNCHD_PARENT = -3, /* exec needs launchd as parent (before blessing) */
+    JBSUP_E_NOT_LAUNCHD_PARENT = -3, /* DIRECT exec denied by the Sandbox exec hook (EPERM) */
     JBSUP_E_NOT_STAGED      = -4,  /* /var/jb not staged/verified           */
     JBSUP_E_IO              = -5,  /* see payload for errno                 */
     JBSUP_E_HASH_MISMATCH   = -6,
@@ -82,10 +84,17 @@ enum {
     JBSUP_E_REFUSED         = -15, /* policy refusal (path outside root, unsafe member, ...) */
 };
 
-/* EXEC flags. */
+/* EXEC flags. Exactly one route flag (SHIM / ORPHAN / DIRECT); default SHIM.
+ * On iOS 27.2.1 (24B91034) the Sandbox exec hook lets an untrusted image
+ * exec only when the exec'ing process has p_ppid == 1 (B9 §1). The supervisor
+ * is a launchd child, but ITS children are not: every route below exists to
+ * give the exec'ing process p_ppid == 1. Nothing gives depth 2: a tool that
+ * the exec'ed process spawns itself is denied (B9 §2), until a real SPTM
+ * bypass exists. */
 #define JBSUP_EXEC_WAIT       0x0001u /* reply with a second message carrying the wait status */
-#define JBSUP_EXEC_ORPHAN     0x0002u /* route: fork M, M forks J and exits, J execs (p_ppid becomes 1) */
-#define JBSUP_EXEC_DIRECT     0x0004u /* route: plain child of the supervisor (needs blessing)   */
+#define JBSUP_EXEC_ORPHAN     0x0002u /* route: fork M, M forks J and exits, J execs once reparented (no kernel write; untested on the Duo) */
+#define JBSUP_EXEC_DIRECT     0x0004u /* route: plain posix_spawn child (expected EPERM; diagnostic only) */
+#define JBSUP_EXEC_SHIM       0x0008u /* route: two-phase p_ppid shim, see EXEC_RELEASE */
 #define JBSUP_EXEC_PASS_FDS   0x0010u /* SCM_RIGHTS: stdin, stdout, stderr follow this message   */
 #define JBSUP_EXEC_CAPTURE    0x0020u /* supervisor captures stdout+stderr and returns it        */
 
@@ -104,17 +113,28 @@ enum {
 #define JBSUP_OP_RECURSIVE    0x0001u
 #define JBSUP_DELETE_RECURSIVE JBSUP_OP_RECURSIVE
 
-/* Capability bitmap (HELLO reply, SET_STATE reply). */
-#define JBSUP_CAP_DIRECT_EXEC 0x00000001u /* supervisor's own children may exec untrusted binaries (blessing) */
-#define JBSUP_CAP_ORPHAN_EXEC 0x00000002u /* orphan route available                                   */
+/* Capability bitmap (HELLO reply). No "blessing" bit exists: flipping the
+ * AMFI identity byte needs a kernel call (_zalloc_ro_mut) that RemoteCall
+ * does not provide (B7 §1.6, B9 §3.2). */
+#define JBSUP_CAP_RESERVED0   0x00000001u
+#define JBSUP_CAP_ORPHAN_EXEC 0x00000002u /* orphan route compiled in (untested on the Duo)          */
 #define JBSUP_CAP_STAGED      0x00000004u
 #define JBSUP_CAP_VERIFIED    0x00000008u
 #define JBSUP_CAP_MARKED      0x00000010u /* .procursus_strapped present                               */
 #define JBSUP_CAP_BUSY        0x00000020u /* a staging or package operation is running                 */
 #define JBSUP_CAP_SOCK_JB     0x00000040u /* second listener under /var/jb/run is up                   */
+#define JBSUP_CAP_SHIM_EXEC    0x00000080u /* two-phase EXEC / EXEC_RELEASE (p_ppid shim) available     */
+#define JBSUP_CAP_ROOT         0x00000100u /* running as uid 0                                          */
+#define JBSUP_CAP_LAUNCHD_CHILD 0x00000200u /* getppid() == 1 (spawned by launchd)                      */
+#define JBSUP_CAP_PROOF        0x00000400u /* proof file written                                         */
+#define JBSUP_CAP_TOKEN        0x00000800u /* token file loaded (AUTH mandatory)                         */
 
-/* SET_STATE flags (client -> supervisor). */
-#define JBSUP_STATE_BLESSED   0x00000001u /* client claims blessing; supervisor re-tests DIRECT exec */
+/* Proof file the supervisor writes at start when it is root. */
+#define JBSUP_PROOF_PATH "/private/var/mobile/Library/Logs/duo_root_proof"
+/* Socket paths: /tmp before the bootstrap exists, /private/var/jb/run after. */
+#define JBSUP_SOCKET_TMP "/tmp/duosupervisor.sock"
+#define JBSUP_SOCKET_JB "/private/var/jb/run/duosupervisor.sock"
+#define JBSUP_CALLBACK_PATH "/tmp/duosupervisor.callback" /* app writes a socket path here; supervisor connects to it */
 
 /* Payload primitives, in order, as encoded by protocol.c:
  *   u8 u16 u32 u64  little-endian
@@ -125,6 +145,8 @@ enum {
  * Payload layouts:
  *   AUTH              token=blob32, uid=u32, proto=u32
  *   HELLO reply       version=u32 pid=u32 uid=u32 caps=u32 root=str socket=str
+ *   ABOUT             -
+ *     reply           text=blob (NUL separated lines: key=value)
  *   STAGE_BOOTSTRAP   tar=str tar_sha256=blob32 list=str flags=u32
  *     reply           flags=u32 members=u32 files=u32 dirs=u32 symlinks=u32 mismatches=u32 bytes=u64 first=str
  *   VERIFY_BOOTSTRAP  -
@@ -132,10 +154,17 @@ enum {
  *   BOOTSTRAP_STATUS  -
  *     reply           caps=u32 marker=u8 root=str identity=str
  *   SET_MARKER        set=u8
- *   EXEC              flags=u32 argc=u32 argv=str[argc] envc=u32 envp=str[envc] nfds=u8 log=str("" = none)
- *     reply           pid=s32 errno=u32 ; then (WAIT) WAIT reply
+ *   EXEC              flags=u32 argc=u32 argv=str[argc] envc=u32 envp=str[envc] cwd=str
+ *     reply           pid=s32 errno=u32 pending=u8 output=blob
+ *       DIRECT / ORPHAN: pid = exec'ing process, pending = 0.
+ *       SHIM: the supervisor forked pid, which is stopped before exec; the
+ *       client now sets that pid's p_ppid to 1 (krw_duo_patch_proc_ppid) and
+ *       sends EXEC_RELEASE. Without EXEC_WAIT the status arrives later through WAIT.
+ *   EXEC_RELEASE      pid=s32 cancel=u8
+ *     reply           errno=u32 wait_status=s32 timed_out=u8 output=blob
+ *       cancel != 0 kills the stopped child instead of letting it exec.
  *   WAIT              pid=s32 timeout_ms=u32
- *     reply           wait_status=s32 timed_out=u8 errno=u32
+ *     reply           wait_status=s32 timed_out=u8 errno=u32 output=blob
  *   FILE_WRITE        path=str mode=u32 uid=u32 gid=u32 flags=u32 offset=u64 data=blob
  *     reply           written=u64
  *   FILE_READ         path=str offset=u64 len=u32
@@ -152,8 +181,6 @@ enum {
  *   RENAME            from=str to=str
  *   PKG_*             arg=str (deb path, package name, or dpkg-query arguments)
  *     reply           wait_status=s32 output=blob
- *   SET_STATE         flags=u32
- *     reply           caps=u32
  *   LOG_TAIL          lines=u32
  *     reply           text=blob
  *   SHUTDOWN          -
@@ -163,7 +190,7 @@ enum {
 #define JBSUP_MARKER_RELATIVE_PATH ".procursus_strapped"
 #define JBSUP_IDENTITY_RELATIVE_PATH "usr/share/duo-procursus/payload-format.txt"
 #define JBSUP_IDENTITY_LINE "format=procursus-duo-rootless-1900-v1"
-#define JBSUP_SOCKET_NAME "jbsupervisor.sock"
+#define JBSUP_SOCKET_NAME "duosupervisor.sock"
 
 /* Header field offsets (for readers that do not use protocol.c). */
 #define JBSUP_OFF_MAGIC        0u

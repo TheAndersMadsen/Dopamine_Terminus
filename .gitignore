@@ -12,3 +12,8 @@ Application/Payload
 Tools/fastPathSign/.build_*
 Exploits/kfd/kfd.framework/kfd
 .sign
+
+# duosupervisor host build and re-signed bootstrap artifacts
+BaseBin/duosupervisor/.host/
+BaseBin/duosupervisor/duosupervisor
+BaseBin/duosupervisor/payload/

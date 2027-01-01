@@ -48,6 +48,8 @@ typedef struct jbs_tar_sink {
  * Returns NULL on malformed input. Free with free(). */
 typedef struct jbs_hashlist jbs_hashlist;
 jbs_hashlist *jbs_hashlist_parse(const char *text, size_t len, const char *strip_prefix, size_t *count_out);
+const uint8_t *jbs_hashlist_at(const jbs_hashlist *list, size_t index);
+const char *jbs_hashlist_rel(const jbs_hashlist *list, size_t index);
 const uint8_t *jbs_hashlist_find(const jbs_hashlist *list, const char *relpath);
 size_t jbs_hashlist_count(const jbs_hashlist *list);
 void jbs_hashlist_free(jbs_hashlist *list);

@@ -17,6 +17,14 @@ int stage_open_root(const char *root, int create, int *rootfd, char *err, size_t
 {
     int fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0 && errno == ENOENT && create) {
+        /* missing parents get created 0755 as well (/private/var always exists on iOS) */
+        for (char *p = (char *)root + 1; *p; p++) {
+            if (*p != '/') continue;
+            char save = *p;
+            *p = '\0';
+            mkdir(root, 0755);
+            *p = save;
+        }
         if (mkdir(root, 0755) != 0 && errno != EEXIST) {
             if (err && errsz) snprintf(err, errsz, "mkdir %s: %s", root, strerror(errno));
             return JBSUP_E_IO;
@@ -98,6 +106,19 @@ static int sink_mkdir(void *ctx, const char *rel, uint32_t mode, uint32_t uid, u
     s->dirmodes[s->ndirmodes].mode = mode;
     s->ndirmodes++;
     return 0;
+}
+
+/* mkdir -p for the parent directory of `rel` */
+static void mkdir_p_parent(int rootfd, const char *rel)
+{
+    char dir[JBSUP_PATH_MAX];
+    size_t n = strlen(rel);
+    if (n >= sizeof(dir)) return;
+    memcpy(dir, rel, n + 1);
+    char *slash = strrchr(dir, '/');
+    if (!slash || slash == dir) return;
+    *slash = '\0';
+    mkdir_p_at(rootfd, dir);
 }
 
 static int sink_file_begin(void *ctx, const char *rel, uint32_t mode, uint32_t uid, uint32_t gid, uint64_t size)
@@ -255,14 +276,17 @@ int stage_marker(int rootfd, int set, int *present)
     struct stat st;
     int exists = fstatat(rootfd, JBSUP_MARKER_RELATIVE_PATH, &st, AT_SYMLINK_NOFOLLOW) == 0;
     if (present) *present = exists;
-    if (set && !exists) {
+    /* set > 0: create, set == 0: remove, set < 0: query only. The marker is
+     * never created implicitly: Sileo and the package tools take it as
+     * "strapped", which the depth-1 flow is not. */
+    if (set > 0 && !exists) {
         int fd = openat(rootfd, JBSUP_MARKER_RELATIVE_PATH, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
         if (fd < 0) return JBSUP_E_IO;
         const char text[] = "strapped by duosupervisor (Dopamine Duo SPTM-free flow)\n";
         write_full(fd, text, sizeof(text) - 1);
         close(fd);
         log_line("marker %s created", JBSUP_MARKER_RELATIVE_PATH);
-    } else if (!set && exists) {
+    } else if (set == 0 && exists) {
         if (unlinkat(rootfd, JBSUP_MARKER_RELATIVE_PATH, 0) != 0) return JBSUP_E_IO;
         log_line("marker %s removed", JBSUP_MARKER_RELATIVE_PATH);
     }

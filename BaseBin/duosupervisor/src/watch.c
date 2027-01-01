@@ -26,8 +26,10 @@ typedef struct {
 
 static watch_t g_watch[MAX_WATCH];
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+#ifdef __APPLE__
 static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
 static int g_kq = -1;
+#endif
 
 #ifdef __APPLE__
 static void *watch_thread(void *arg)

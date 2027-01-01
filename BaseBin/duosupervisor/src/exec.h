@@ -21,6 +21,7 @@ typedef struct {
 typedef struct {
     uint8_t *data;
     size_t len;
+    size_t cap; /* shim.c: allocated size while streaming */
 } exec_capture;
 
 /* The jailbreak environment every package tool gets when the caller passes none. */
