@@ -30,6 +30,10 @@
 #include <time.h>
 #include <unistd.h>
 
+/* launchd-issued sandbox extensions: consumed here, not in the app, so the
+ * supervisor itself can leave its container (the sidestep helper needs this). */
+extern int64_t sandbox_extension_consume(const char *token);
+
 static const char *const kDefaultRoot = "/private/var/jb";
 static const char *const kDefaultSocket = JBSUP_SOCKET_TMP;
 static const char *const kDefaultSocketJB = JBSUP_SOCKET_JB;
@@ -119,6 +123,7 @@ int main(int argc, char **argv)
     cfg.socket_jb_path = kDefaultSocketJB;
     cfg.callback_path = kDefaultCallback;
     const char *token_file = NULL;
+    const char *extensions_file = NULL;
     const char *proof_path = kDefaultProof;
     int no_token = 0, no_proof = 0, allow_nonroot = 0, foreground = 0;
     uint8_t token[JBSUP_TOKEN_BYTES];
@@ -144,6 +149,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--socket-jb") && i + 1 < argc) cfg.socket_jb_path = argv[++i];
         else if (!strcmp(a, "--callback-file") && i + 1 < argc) cfg.callback_path = argv[++i];
         else if (!strcmp(a, "--token-file") && i + 1 < argc) token_file = argv[++i];
+        else if (!strcmp(a, "--extensions-file") && i + 1 < argc) extensions_file = argv[++i];
         else if (!strcmp(a, "--pid-file") && i + 1 < argc) cfg.pid_file = argv[++i];
         else if (!strcmp(a, "--log") && i + 1 < argc) cfg.log_path = argv[++i];
         else if (!strcmp(a, "--allow-uids") && i + 1 < argc) cfg.allow_uids = argv[++i];
@@ -212,6 +218,31 @@ int main(int argc, char **argv)
     } else if (!no_token) {
         fprintf(stderr, "duosupervisor: --token-file is required (or --no-token for a host test)\n");
         return 2;
+    }
+
+    /* 3b. sandbox extensions issued by launchd for this supervisor */
+    if (extensions_file) {
+        uint8_t *data = NULL;
+        size_t len = 0;
+        if (read_file_all(extensions_file, &data, &len, 65536)) {
+            log_line("extensions: cannot read %s", extensions_file);
+        } else {
+            int consumed = 0;
+            char *cursor = (char *)data;
+            while (cursor && *cursor) {
+                char *end = strpbrk(cursor, "\r\n");
+                if (end) *end = 0;
+                if (strlen(cursor) > 16) {
+                    int64_t handle = sandbox_extension_consume(cursor);
+                    log_line("extension consume -> %lld", (long long)handle);
+                    if (handle >= 0) consumed++;
+                }
+                if (!end) break;
+                cursor = end + 1;
+            }
+            log_line("extensions: %d consumed from %s", consumed, extensions_file);
+            free(data);
+        }
     }
 
     /* 4. pid file */
