@@ -17,6 +17,7 @@
 #import <IOKit/IOKitLib.h>
 #import <sys/utsname.h>
 #import <unistd.h>
+#import <errno.h>
 
 typedef void (^DOTerminusLogBlock)(NSString *line);
 
@@ -57,8 +58,9 @@ static NSString *const DOTerminusLaunchdPolicyPrefix = @"-launchd-thread-policy=
 
 // Read-only: is XNU's firmware ring the one the GPU firmware publishes to?
 static BOOL DOTerminusRunAGXRingProbe(krw_log_block_t logger, NSError **error) {
-    NSDictionary *matching = IOServiceMatching("AGXAcceleratorG19P");
-    mach_port_t service = IOServiceGetMatchingService(kIOMainPortDefault, (__bridge CFDictionaryRef)matching);
+    // IOServiceMatching's dictionary is consumed by IOServiceGetMatchingService.
+    CFMutableDictionaryRef matching = IOServiceMatching("AGXAcceleratorG19P");
+    mach_port_t service = IOServiceGetMatchingService(kIOMainPortDefault, matching);
     if (service == MACH_PORT_NULL) {
         if (error) *error = DOTerminusLaunchdError(6, @"IOServiceGetMatchingService found no AGXAcceleratorG19P");
         return NO;
@@ -175,10 +177,52 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     requests[2].path = "/bin/sh";
     requests[2].argv = argv;
     requests[2].flags = RCDuoLaunchdSpawnPersonaRoot;
+    logger([NSString stringWithFormat:
+        @"launchd root proof: from this app access(/bin/sh)=%d errno=%d access(/bin)=%d errno=%d",
+        access("/bin/sh", F_OK), errno, access("/bin", F_OK), errno]);
     logger(@"launchd root proof: clearing stale proof files, then posix_spawn /bin/sh -c <script> from launchd");
-    if (!krw_duo_launchd_session(requests, 3, &options, logger, error)) return NO;
-    logger([NSString stringWithFormat:@"launchd root proof: spawned pid=%d posix_spawn=%d; waiting for the proof",
+    BOOL spawned = krw_duo_launchd_session(requests, 3, &options, logger, error);
+    logger([NSString stringWithFormat:@"launchd root proof: /bin/sh spawn pid=%d posix_spawn=%d",
             requests[2].pid, requests[2].status]);
+    if (!spawned || requests[2].status != 0) {
+        // launchd could not run /bin/sh (on the Duo its access() to that path
+        // fails while the app container is reachable from launchd). The proof
+        // needs no shell: launchd execs this app's own binary, which writes
+        // the proof as a root, unsandboxed child before UIKit starts
+        // (main.m, -root-child-autorun). The user's script is not run then.
+        NSString *executable = NSBundle.mainBundle.executablePath;
+        NSArray<NSString *> *environment = [[krw_duo_launchd_default_environment()
+            arrayByAddingObject:[NSString stringWithFormat:@"DUO_ROOT_PROOF_DIR=%@", documents]]
+            arrayByAddingObject:@"DUO_ROOT_PROOF_SOURCE=app-binary"];
+        if (environment.count >= 64) {
+            if (error) *error = DOTerminusLaunchdError(7, @"the spawn environment is too long");
+            return NO;
+        }
+        const char *envp[64];
+        for (NSUInteger index = 0; index < environment.count; ++index) {
+            envp[index] = environment[index].UTF8String;
+        }
+        envp[environment.count] = NULL;
+        const char *selfArgv[3] = {executable.UTF8String, "-root-child-autorun", NULL};
+        RCDuoLaunchdRequest retry[1];
+        memset(retry, 0, sizeof(retry));
+        retry[0].kind = RCDuoLaunchdRequestSpawn;
+        retry[0].path = executable.UTF8String;
+        retry[0].argv = selfArgv;
+        retry[0].envp = envp;
+        retry[0].flags = RCDuoLaunchdSpawnPersonaRoot;
+        logger([NSString stringWithFormat:
+            @"launchd root proof: /bin/sh spawn failed; posix_spawn the app binary (%@) from launchd", executable]);
+        NSError *retryError = nil;
+        spawned = krw_duo_launchd_session(retry, 1, &options, logger, &retryError);
+        logger([NSString stringWithFormat:@"launchd root proof: app-binary spawn pid=%d posix_spawn=%d %@",
+                retry[0].pid, retry[0].status, retryError ? retryError.localizedDescription : @""]);
+        requests[2].pid = retry[0].pid;
+        requests[2].status = retry[0].status;
+        if (!spawned && error && !*error) *error = retryError;
+    }
+    if (!spawned || requests[2].status != 0) return NO;
+    logger(@"launchd root proof: waiting for the proof");
 
     // The child runs on its own. Its copy in this app's container is the
     // only proof this sandboxed process can read without a token.
