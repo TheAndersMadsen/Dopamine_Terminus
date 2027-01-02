@@ -60,6 +60,7 @@ enum {
     DODuoJailbreakExecTest = 3,
     DODuoJailbreakSpawnTest = 4,
     DODuoJailbreakJobTest = 5,
+    DODuoJailbreakUnsandboxedTest = 6,
 };
 
 static NSError *DOTerminusLaunchdError(NSInteger code, NSString *message) {
@@ -445,6 +446,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-exec-test-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-status-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-unsandboxed-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-dump-container-init"];
     self.autorunMode = self.autorunRC || [[[NSProcessInfo processInfo] arguments] containsObject:@"-terminus-autorun"];
@@ -993,6 +995,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     else if ([arguments containsObject:@"-duo-jb-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakFullFlow; }
                     else if ([arguments containsObject:@"-duo-exec-test-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakExecTest; }
                     else if ([arguments containsObject:@"-duo-status-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakStatus; }
+                    else if ([arguments containsObject:@"-duo-unsandboxed-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakUnsandboxedTest; }
                     if (launchd) name = [@"launchd " stringByAppendingString:[self launchdModeName:mode]];
                     // 23:09 run: the KRW-ready callback fired twice in one process and
                     // the flow ran a second time into a quarantined engine state.
@@ -1073,6 +1076,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     case DODuoJailbreakJobTest: return @"job test";
     case DODuoJailbreakStatus: return @"status";
     case DODuoJailbreakExecTest: return @"root exec test";
+    case DODuoJailbreakUnsandboxedTest: return @"unsandboxed supervisor test";
     default: return @"unknown";
     }
 }
@@ -1252,6 +1256,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
             // when already done), then the exec test on the authenticated flow.
             passed = [self duoJailbreakFullFlow:flow krwReady:krwReady error:&error];
             if (passed) passed = [self duoJailbreakExecTest:flow error:&error];
+            break;
+        case DODuoJailbreakUnsandboxedTest:
+            passed = [flow unsandboxedTest:&error];
             break;
         case DODuoJailbreakStatus: {
             // AUTH uses the token bytes, so a probe on a fresh flow issues the
