@@ -514,10 +514,56 @@ static void do_exec(conn_t *c, jbs_reader *r, uint32_t seq)
         decode_argv(r, JBSUP_ENVP_MAX, envp, envp_buf, sizeof(envp_buf), &envc) || !jbs_r_str(r, cwd, sizeof(cwd))) {
         return (void)reply_error(c, JBSUP_MSG_EXEC, JBSUP_E_INVAL, "malformed EXEC", seq);
     }
-    int route = (flags & JBSUP_EXEC_DIRECT) ? ROUTE_DIRECT : (flags & JBSUP_EXEC_ORPHAN) ? ROUTE_ORPHAN : ROUTE_SHIM;
+    int route = (flags & JBSUP_EXEC_DIRECT) ? ROUTE_DIRECT : (flags & JBSUP_EXEC_SELF) ? ROUTE_SELF
+             : (flags & JBSUP_EXEC_ORPHAN) ? ROUTE_ORPHAN : ROUTE_SHIM;
     int capture = (flags & JBSUP_EXEC_CAPTURE) != 0;
     if (route == ROUTE_ORPHAN && !g.cfg->allow_orphan) {
         return (void)reply_error(c, JBSUP_MSG_EXEC, JBSUP_E_NOT_SUPPORTED, "orphan route disabled", seq);
+    }
+
+    if (route == ROUTE_SELF) {
+        /* The "container" profile denies process-fork (Duo, 24B91034, 14:47
+         * run), so the two-phase shim can never park a child. This process is
+         * itself a launchd child: exec in place and the hook's p_ppid rule
+         * holds. The reply leaves first; the listeners are close-on-exec. */
+        char outpath[JBSUP_PATH_MAX * 2];
+        if (!jbs_r_str(r, outpath, sizeof(outpath)) || !outpath[0]) {
+            return (void)reply_error(c, JBSUP_MSG_EXEC, JBSUP_E_INVAL, "in-place exec needs an output path", seq);
+        }
+        log_line("exec: route=%d (in place, no fork) %s", route, argv[0]);
+        int fd = open(outpath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int openErrno = errno;
+        jbs_buf b;
+        jbs_buf_init(&b, 96);
+        jbs_buf_s32(&b, (int32_t)getpid());
+        jbs_buf_u32(&b, 0);
+        jbs_buf_u8(&b, 0);
+        jbs_buf_str(&b, fd < 0 ? strerror(openErrno) : "");
+        send_reply(c, JBSUP_MSG_EXEC, fd < 0 ? JBSUP_E_IO : JBSUP_OK, &b, seq);
+        jbs_buf_free(&b);
+        if (fd < 0) return;
+        if (cwd[0]) (void)chdir(cwd);
+        if (g.cfg->pid_file) unlink(g.cfg->pid_file);
+        for (int x = 3; x < 1024; x++) {
+            if (x != fd) close(x);
+        }
+        dup2(fd, 1);
+        if (fd != 2) {
+            dup2(fd, 2);
+            if (fd > 2) close(fd);
+        }
+        int in = open("/dev/null", O_RDONLY);
+        if (in >= 0) {
+            dup2(in, 0);
+            if (in > 2) close(in);
+        }
+        sigset_t set;
+        sigemptyset(&set);
+        sigprocmask(SIG_SETMASK, &set, NULL);
+        execve(argv[0], argv, envc ? envp : exec_default_env());
+        int execErrno = errno;
+        dprintf(1, "duosupervisor: execve %s failed: %s\n", argv[0], strerror(execErrno));
+        return;
     }
     log_line("exec: route=%d %s%s", route, argv[0], (flags & JBSUP_EXEC_WAIT) ? " (wait)" : "");
 

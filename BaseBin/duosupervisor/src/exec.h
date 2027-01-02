@@ -12,6 +12,7 @@ extern "C" {
 
 #define ROUTE_DIRECT 1 /* plain child of the supervisor: works only after blessing */
 #define ROUTE_ORPHAN 2 /* fork M, M forks J and exits, J execs once reparented (p_ppid -> 1) */
+#define ROUTE_SELF   3 /* no fork: the supervisor execve's the tool in place and is gone */
 
 typedef struct {
     int in_fd, out_fd, err_fd; /* -1 = /dev/null; the fds are closed in the parent by exec_tool */

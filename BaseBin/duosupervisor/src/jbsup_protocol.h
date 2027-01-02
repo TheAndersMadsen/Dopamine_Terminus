@@ -97,6 +97,11 @@ enum {
 #define JBSUP_EXEC_SHIM       0x0008u /* route: two-phase p_ppid shim, see EXEC_RELEASE */
 #define JBSUP_EXEC_PASS_FDS   0x0010u /* SCM_RIGHTS: stdin, stdout, stderr follow this message   */
 #define JBSUP_EXEC_CAPTURE    0x0020u /* supervisor captures stdout+stderr and returns it        */
+#define JBSUP_EXEC_SELF       0x0040u /* route: NO fork. The supervisor execve's the tool in its own
+                                       * process, which is a launchd child, so the exec hook's p_ppid
+                                       * rule holds with no kernel write. The supervisor is gone
+                                       * afterwards; the tool's stdout+stderr go to outpath=str,
+                                       * sent after cwd. There is no exit status (launchd reaps). */
 
 /* STAGE_BOOTSTRAP flags. */
 #define JBSUP_STAGE_DRYRUN    0x0001u
