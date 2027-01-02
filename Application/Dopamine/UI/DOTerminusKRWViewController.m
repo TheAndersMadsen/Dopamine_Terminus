@@ -428,6 +428,15 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 
 @end
 
+// One KRW owner per process, and one KRW start per process in autorun mode.
+// A recreated scene makes a second instance of this controller with its own
+// work queue; its krw_init on top of a launchd session still running on the
+// first instance's queue stranded launchd's hijacked thread and panicked the
+// Duo (2027-01-02 16:03:57, "watchdog timeout"). Only the owner starts, stops
+// or deinitializes KRW, and nothing deinitializes it during a launchd session.
+static __weak DOTerminusKRWViewController *sKRWOwner = nil;
+static BOOL sAutorunKRWStarted = NO;
+
 @implementation DOTerminusKRWViewController
 
 - (void)viewDidLoad
@@ -474,7 +483,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    [UIApplication sharedApplication].idleTimerDisabled = sAutorunKRWStarted;
 }
 
 - (void)viewDidDisappear:(BOOL)animated
@@ -482,7 +491,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     [super viewDidDisappear:animated];
     BOOL leaving = self.isMovingFromParentViewController || (self.navigationController && self.navigationController.topViewController != self);
     if (leaving) {
-        [UIApplication sharedApplication].idleTimerDisabled = NO;
+        [UIApplication sharedApplication].idleTimerDisabled = sAutorunKRWStarted;
         [self stopKRWSilent];
     }
 }
@@ -886,6 +895,15 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     [super viewDidAppear:animated];
     if (!self.autorunMode || self.autorunStarted) return;
     self.autorunStarted = YES;
+    // One KRW start per process. A recreated scene makes a second instance of
+    // this controller with its own work queue; its krw_init on top of a launchd
+    // session still running on the first instance's queue stranded launchd's
+    // hijacked thread and panicked the Duo (2027-01-02 16:03:57, watchdog).
+    if (sAutorunKRWStarted) {
+        [self appendLog:@"[autorun] a second scene appeared; KRW is already running in this process, not starting it again"];
+        return;
+    }
+    sAutorunKRWStarted = YES;
     [self appendLog:@"[autorun] -terminus-autorun detected; starting krw_init"];
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -900,6 +918,12 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 - (void)startTapped
 {
     if (self.operationInFlight || ![self functionsAvailable]) return;
+    // Only one instance owns KRW per process (see viewDidAppear).
+    if (sKRWOwner && sKRWOwner != self && sKRWOwner.krwIsReadyFn && sKRWOwner.krwIsReadyFn()) {
+        NSLog(@"[TerminusKRW] another instance owns a ready KRW; not starting a second one");
+        return;
+    }
+    sKRWOwner = self;
     self.operationInFlight = YES;
     [UIApplication sharedApplication].idleTimerDisabled = YES;
     self.statusLabel.text = @"Status: INITIALIZING…";
@@ -1527,7 +1551,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                 self.statusLabel.textColor = [UIColor secondaryLabelColor];
                 self.verifyLabel.text = @"Kread check:   —";
                 self.verifyLabel.textColor = [UIColor labelColor];
-                [UIApplication sharedApplication].idleTimerDisabled = NO;
+                [UIApplication sharedApplication].idleTimerDisabled = sAutorunKRWStarted;
                 self.operationInFlight = NO;
                 [self updateButtonsForBusy:NO ready:NO];
             }
@@ -1539,7 +1563,21 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 - (void)stopKRWSilent
 {
     if (!self.krwIsReadyFn || !self.krwDeinitFn) return;
+    // Never tear KRW down behind a launchd session's back: a parked launchd
+    // thread that nothing restores is a watchdog panic (16:03:57).
+    if (sKRWOwner && sKRWOwner != self) {
+        NSLog(@"[TerminusKRW] this instance does not own KRW; leaving it alone");
+        return;
+    }
+    if ([DODuoJailbreakFlow launchdSessionInFlight]) {
+        NSLog(@"[TerminusKRW] a launchd session is in flight; KRW is kept until the process exits");
+        return;
+    }
     dispatch_async(self.workerQueue, ^{
+        if ([DODuoJailbreakFlow launchdSessionInFlight]) {
+            NSLog(@"[TerminusKRW] a launchd session is in flight; krw_deinit skipped");
+            return;
+        }
         if (self.krwIsReadyFn() && self.krwDeinitFn) {
             int r = self.krwDeinitFn();
             NSLog(@"[TerminusKRW] background/exit krw_deinit -> %d", r);
@@ -1552,6 +1590,11 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
 - (void)onDidEnterBackground
 {
     if (!self.krwIsReadyFn || !self.krwDeinitFn) return;
+    if (sKRWOwner && sKRWOwner != self) return;
+    if ([DODuoJailbreakFlow launchdSessionInFlight]) {
+        NSLog(@"[TerminusKRW] backgrounded during a launchd session; KRW is kept until the process exits");
+        return;
+    }
     UIApplication *app = [UIApplication sharedApplication];
     __block UIBackgroundTaskIdentifier task = [app beginBackgroundTaskWithExpirationHandler:^{
         // Expiration handler runs on main queue; nothing else to do, serial queue already deiniting
@@ -1564,7 +1607,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
             [self appendLog:[NSString stringWithFormat:@"App backgrounded -> automatic krw_deinit (%d)", r]];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            [UIApplication sharedApplication].idleTimerDisabled = NO;
+            [UIApplication sharedApplication].idleTimerDisabled = sAutorunKRWStarted;
             if (self) {
                 self.statusLabel.text = @"Status: INACTIVE (backgrounded)";
                 self.statusLabel.textColor = [UIColor secondaryLabelColor];
