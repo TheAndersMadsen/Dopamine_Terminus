@@ -32,8 +32,14 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupStack];
     NSArray<NSString *> *launchArgs = [[NSProcessInfo processInfo] arguments];
+    if ([launchArgs containsObject:@"-duo-root-selfcheck-autorun"]) {
+        fprintf(stderr, "duo root selfcheck: uid=%d euid=%d gid=%d ppid=%d\n",
+                getuid(), geteuid(), getgid(), getppid());
+        fflush(stderr);
+        exit(0);
+    }
+    [self setupStack];
     if ([launchArgs containsObject:@"-terminus-autorun"] ||
         [launchArgs containsObject:@"-rc-autorun"] ||
         [launchArgs containsObject:@"-rc-overlay-autorun"] ||
