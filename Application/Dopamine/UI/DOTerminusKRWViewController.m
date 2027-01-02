@@ -440,6 +440,8 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-launchd-token-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-dryrun-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-spawn-test-autorun"] ||
+                     [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-job-test-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-jb-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-agx-ring-probe-autorun"] ||
                      [[[NSProcessInfo processInfo] arguments] containsObject:@"-duo-dump-container-init"];

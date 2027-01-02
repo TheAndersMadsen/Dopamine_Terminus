@@ -44,6 +44,8 @@
         [launchArgs containsObject:@"-launchd-autorun"] ||
         [launchArgs containsObject:@"-launchd-token-autorun"] ||
         [launchArgs containsObject:@"-duo-jb-dryrun-autorun"] ||
+        [launchArgs containsObject:@"-duo-spawn-test-autorun"] ||
+        [launchArgs containsObject:@"-duo-job-test-autorun"] ||
         [launchArgs containsObject:@"-duo-jb-autorun"] ||
         [launchArgs containsObject:@"-agx-ring-probe-autorun"] ||
         [launchArgs containsObject:@"-duo-dump-container-init"]) {
