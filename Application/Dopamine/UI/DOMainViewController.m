@@ -53,6 +53,8 @@
         [launchArgs containsObject:@"-duo-spawn-test-autorun"] ||
         [launchArgs containsObject:@"-duo-job-test-autorun"] ||
         [launchArgs containsObject:@"-duo-jb-autorun"] ||
+        [launchArgs containsObject:@"-duo-exec-test-autorun"] ||
+        [launchArgs containsObject:@"-duo-status-autorun"] ||
         [launchArgs containsObject:@"-agx-ring-probe-autorun"] ||
         [launchArgs containsObject:@"-duo-dump-container-init"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
