@@ -58,6 +58,7 @@ enum {
     DODuoJailbreakFullFlow = 1,
     DODuoJailbreakStatus = 2,
     DODuoJailbreakExecTest = 3,
+    DODuoJailbreakSpawnTest = 4,
 };
 
 static NSError *DOTerminusLaunchdError(NSInteger code, NSString *message) {
@@ -982,6 +983,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
                     else if ([arguments containsObject:@"-launchd-autorun"]) { launchd = YES; mode = DOTerminusLaunchdRootProof; }
                     BOOL duoJailbreak = NO;
                     if ([arguments containsObject:@"-duo-jb-dryrun-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakDryRun; }
+                    else if ([arguments containsObject:@"-duo-spawn-test-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakSpawnTest; }
                     else if ([arguments containsObject:@"-duo-jb-autorun"]) { duoJailbreak = YES; mode = DODuoJailbreakFullFlow; }
                     if (launchd) name = [@"launchd " stringByAppendingString:[self launchdModeName:mode]];
                     // 23:09 run: the KRW-ready callback fired twice in one process and
@@ -1059,6 +1061,7 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
     switch (mode) {
     case DODuoJailbreakDryRun: return @"dry-run validator";
     case DODuoJailbreakFullFlow: return @"full flow";
+    case DODuoJailbreakSpawnTest: return @"spawn test";
     case DODuoJailbreakStatus: return @"status";
     case DODuoJailbreakExecTest: return @"root exec test";
     default: return @"unknown";
@@ -1226,6 +1229,9 @@ static BOOL DOTerminusRunLaunchdAction(NSInteger mode, krw_log_block_t logger, N
             passed = !failing;
             break;
         }
+        case DODuoJailbreakSpawnTest:
+            passed = [flow spawnTest:&error];
+            break;
         case DODuoJailbreakFullFlow:
             passed = [self duoJailbreakFullFlow:flow krwReady:krwReady error:&error];
             break;
